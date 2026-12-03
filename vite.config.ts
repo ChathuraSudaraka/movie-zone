@@ -16,23 +16,27 @@ const ytsMirrors: Record<string, string> = {
   '/api/yts8': 'https://yts.proxyninja.org',
 }
 
+// Sort longest keys first and match with trailing '/' so '/api/yts' never
+// hijacks '/api/yts2'..'8' and rewrites them to '/api/v22'..'v28'.
 const ytsProxyEntries = Object.fromEntries(
-  Object.entries(ytsMirrors).map(([route, target]) => [
-    route,
-    {
-      target,
-      changeOrigin: true,
-      secure: true,
-      rewrite: (p: string) => p.replace(new RegExp(`^${route}`), '/api/v2'),
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept': 'application/json, text/plain, */*',
-        'Accept-Language': 'en-US,en;q=0.9',
-        'Referer': `${target}/`,
-        'Origin': target,
+  Object.entries(ytsMirrors)
+    .sort(([a], [b]) => b.length - a.length)
+    .map(([route, target]) => [
+      `${route}/`,
+      {
+        target,
+        changeOrigin: true,
+        secure: true,
+        rewrite: (p: string) => p.replace(new RegExp(`^${route}/`), '/api/v2/'),
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept': 'application/json, text/plain, */*',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Referer': `${target}/`,
+          'Origin': target,
+        },
       },
-    },
-  ])
+    ])
 )
 
 export default defineConfig({

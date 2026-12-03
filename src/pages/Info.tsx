@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { Movie } from "../types/movie";
@@ -52,7 +52,6 @@ function Info() {
   const [loading, setLoading] = useState(!cachedEntry);
   const [error, setError] = useState<string | null>(null);
   const [itemsPerPage] = useState<number>(5);
-  const [selectedQuality, setSelectedQuality] = useState<string>("All");
   const [isInMyList, setIsInMyList] = useState<boolean>(() =>
     cachedEntry ? isInList(cachedEntry.content.id) : false
   );
@@ -70,14 +69,17 @@ function Info() {
   const setCurrentPage = useCallback(
     (page: number) => {
       const safePage = Math.max(1, page);
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("page", String(safePage));
-          return next;
-        },
-        { replace: false }
-      );
+      startTransition(() => {
+        setSearchParams(
+          (prev) => {
+            if (prev.get("page") === String(safePage)) return prev;
+            const next = new URLSearchParams(prev);
+            next.set("page", String(safePage));
+            return next;
+          },
+          { replace: true }
+        );
+      });
     },
     [setSearchParams]
   );
@@ -85,15 +87,23 @@ function Info() {
   const setSelectedSeason = useCallback(
     (season: number) => {
       const safeSeason = Math.max(1, season);
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set("season", String(safeSeason));
-          next.set("page", "1");
-          return next;
-        },
-        { replace: false }
-      );
+      startTransition(() => {
+        setSearchParams(
+          (prev) => {
+            if (
+              prev.get("season") === String(safeSeason) &&
+              prev.get("page") === "1"
+            ) {
+              return prev;
+            }
+            const next = new URLSearchParams(prev);
+            next.set("season", String(safeSeason));
+            next.set("page", "1");
+            return next;
+          },
+          { replace: true }
+        );
+      });
     },
     [setSearchParams]
   );
@@ -413,8 +423,6 @@ function Info() {
             itemsPerPage={itemsPerPage}
             selectedSeason={selectedSeason}
             setSelectedSeason={setSelectedSeason}
-            selectedQuality={selectedQuality}
-            setSelectedQuality={setSelectedQuality}
           />
 
           {/* Cast Section */}

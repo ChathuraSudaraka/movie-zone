@@ -25,15 +25,23 @@ var ytsMirrors = {
     '/api/yts7': 'https://yts.ninjaproxy1.com',
     '/api/yts8': 'https://yts.proxyninja.org',
 };
-var ytsProxyEntries = Object.fromEntries(Object.entries(ytsMirrors).map(function (_a) {
+// Sort longest keys first and match with trailing '/' so '/api/yts' never
+// hijacks '/api/yts2'..'8' and rewrites them to '/api/v22'..'v28'.
+var ytsProxyEntries = Object.fromEntries(Object.entries(ytsMirrors)
+    .sort(function (_a, _b) {
+    var a = _a[0];
+    var b = _b[0];
+    return b.length - a.length;
+})
+    .map(function (_a) {
     var route = _a[0], target = _a[1];
     return [
-        route,
+        "".concat(route, "/"),
         {
             target: target,
             changeOrigin: true,
             secure: true,
-            rewrite: function (p) { return p.replace(new RegExp("^".concat(route)), '/api/v2'); },
+            rewrite: function (p) { return p.replace(new RegExp("^".concat(route, "/")), '/api/v2/'); },
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
                 'Accept': 'application/json, text/plain, */*',

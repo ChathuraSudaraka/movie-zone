@@ -313,6 +313,29 @@
   .shine:hover > .shine-bar {
     @apply animate-shimmer opacity-100;
   }
+
+  /* GPU-composited liquid shimmer for download skeletons */
+  .skeleton-shimmer {
+    position: relative;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.055);
+  }
+  .skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translate3d(-100%, 0, 0);
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.08) 45%,
+      rgba(255, 255, 255, 0.14) 50%,
+      rgba(255, 255, 255, 0.08) 55%,
+      transparent 100%
+    );
+    animation: skeleton-sweep 1.55s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+    will-change: transform;
+  }
 }
 
 /* Hide scrollbar for Chrome, Safari and Opera */
@@ -377,6 +400,15 @@
   to { opacity: 1; }
 }
 
+@keyframes skeleton-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
 /* Run Ken Burns once on hero load so idle glass surfaces do not re-blur at 60fps */
 .animate-ken-burns {
   animation: ken-burns 18s ease-out 1 forwards;
@@ -401,4 +433,9 @@ html[data-low-ram="true"] .animate-blob-drift {
 html[data-low-ram="true"] .animate-ken-burns {
   animation: none !important;
   transform: scale(1.06);
+}
+
+html[data-low-ram="true"] .skeleton-shimmer::after {
+  animation: none !important;
+  display: none;
 }

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { MovieDetails, TorrentInfo } from "../../types/torrent";
 import { TorrentList } from "../common/TorrentList";
 import {
@@ -6,9 +7,16 @@ import {
   sortTorrents,
   isExactMatch,
 } from "../../utils/torrentUtils";
+import {
+  ytsMovieCache,
+  getPreferredYtsRoute,
+  setPreferredYtsRoute,
+  isLowRamOrReducedMotion,
+} from "../../utils/downloadCache";
 import { Movie } from "@/types/movie";
 import LoadingIndicator from "./LoadingIndicator";
 import { Download, AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
+import toast from "react-hot-toast";
 
 interface MovieProcessProps {
   content: Movie | null;
@@ -43,30 +51,6 @@ const YTS_PROXY_ROUTES = [
   "/api/yts8",
 ];
 
-let preferredYtsRoute: string | null = null;
-
-interface CachedYtsEntry {
-  status: "ok" | "not_found";
-  ytsMovie: MovieDetails | null;
-  torrents: TorrentInfo[];
-}
-
-const YTS_CACHE_MAX = 50;
-
-const ytsMovieCache = new Map<string, CachedYtsEntry>();
-
-function setYtsMovieCache(key: string, value: CachedYtsEntry) {
-  if (ytsMovieCache.has(key)) {
-    ytsMovieCache.delete(key);
-  } else if (ytsMovieCache.size >= YTS_CACHE_MAX) {
-    const oldestKey = ytsMovieCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      ytsMovieCache.delete(oldestKey);
-    }
-  }
-  ytsMovieCache.set(key, value);
-}
-
 const MAGNET_TRACKERS = [
   "udp://open.demonii.com:1337/announce",
   "udp://tracker.openbittorrent.com:80",
@@ -81,68 +65,120 @@ const ENCODED_TRACKERS = MAGNET_TRACKERS.map(
   (t) => `&tr=${encodeURIComponent(t)}`
 ).join("");
 
+function buildMagnetUrl(hash: string, title: string): string {
+  return `magnet:?xt=urn:btih:${hash}&dn=${encodeURIComponent(
+    title || "movie"
+  )}${ENCODED_TRACKERS}`;
+}
+
 async function proxyFetch(
   proxyBase: string,
   apiPath: string,
+  outerSignal?: AbortSignal,
   timeoutMs = 4500
-): Promise<unknown> {
-  const res = await fetch(`${proxyBase}${apiPath}`, {
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const text = await res.text();
-  if (!text?.trim()) throw new Error("Empty response");
-  const parsed = JSON.parse(text);
-  if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
-  return parsed;
-}
+): Promise<Record<string, unknown>> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-function raceFirstSuccess<T>(promises: Promise<T>[]): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let failed = 0;
-    const total = promises.length;
-    if (total === 0) {
-      reject(new Error("Empty batch"));
-      return;
+  const onOuterAbort = () => controller.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) {
+      clearTimeout(timeoutId);
+      throw new DOMException("Aborted", "AbortError");
     }
-    promises.forEach((p) => {
-      p.then(resolve).catch(() => {
-        failed += 1;
-        if (failed === total) reject(new Error("All failed"));
-      });
+    outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  }
+
+  try {
+    const res = await fetch(`${proxyBase}${apiPath}`, {
+      signal: controller.signal,
     });
-  });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    if (!text?.trim()) throw new Error("Empty response");
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
+    if (parsed.status && parsed.status !== "ok") {
+      throw new Error(`Mirror status: ${String(parsed.status)}`);
+    }
+    return parsed;
+  } finally {
+    clearTimeout(timeoutId);
+    outerSignal?.removeEventListener("abort", onOuterAbort);
+  }
 }
 
 /**
- * Races YTS proxy mirrors in parallel batches (instead of waiting 8x10s sequentially)
- * and remembers the fastest working mirror for subsequent calls.
+ * Races YTS proxy mirrors in parallel batches, immediately aborting losing
+ * mirror requests as soon as the fastest mirror responds.
  */
 async function ytsGet(
-  apiPath: string
-): Promise<{ data: unknown; route: string } | null> {
-  if (preferredYtsRoute) {
+  apiPath: string,
+  outerSignal?: AbortSignal,
+  onStage?: (msg: string) => void
+): Promise<{ data: Record<string, unknown>; route: string } | null> {
+  if (outerSignal?.aborted) return null;
+
+  const preferred = getPreferredYtsRoute();
+  if (preferred) {
     try {
-      const data = await proxyFetch(preferredYtsRoute, apiPath, 3500);
-      return { data, route: preferredYtsRoute };
+      const data = await proxyFetch(preferred, apiPath, outerSignal, 3200);
+      return { data, route: preferred };
     } catch {
-      preferredYtsRoute = null;
+      if (outerSignal?.aborted) return null;
+      setPreferredYtsRoute(null);
     }
   }
 
-  const batches = [YTS_PROXY_ROUTES.slice(0, 4), YTS_PROXY_ROUTES.slice(4)];
-  for (const batch of batches) {
+  const remaining = preferred
+    ? YTS_PROXY_ROUTES.filter((r) => r !== preferred)
+    : YTS_PROXY_ROUTES;
+  const batches = [remaining.slice(0, 4), remaining.slice(4)].filter(
+    (b) => b.length > 0
+  );
+
+  for (let i = 0; i < batches.length; i++) {
+    if (outerSignal?.aborted) return null;
+    if (i > 0) {
+      onStage?.("Trying backup release mirrors...");
+    }
+
+    const batch = batches[i];
+    const batchController = new AbortController();
+    const onOuterAbort = () => batchController.abort();
+    outerSignal?.addEventListener("abort", onOuterAbort, { once: true });
+
     try {
-      const winner = await raceFirstSuccess(
-        batch.map(async (route) => {
-          const data = await proxyFetch(route, apiPath, 4500);
-          return { data, route };
-        })
-      );
-      preferredYtsRoute = winner.route;
+      const winner = await new Promise<{
+        data: Record<string, unknown>;
+        route: string;
+      }>((resolve, reject) => {
+        let failed = 0;
+        let settled = false;
+        batch.forEach((route) => {
+          proxyFetch(route, apiPath, batchController.signal, 4200)
+            .then((data) => {
+              if (settled) return;
+              settled = true;
+              // Abort slower losing mirrors immediately
+              batchController.abort();
+              resolve({ data, route });
+            })
+            .catch(() => {
+              failed += 1;
+              if (!settled && failed === batch.length) {
+                reject(new Error("Batch failed"));
+              }
+            });
+        });
+      });
+
+      setPreferredYtsRoute(winner.route);
       return winner;
     } catch {
       // Try next batch
+    } finally {
+      outerSignal?.removeEventListener("abort", onOuterAbort);
     }
   }
 
@@ -151,42 +187,52 @@ async function ytsGet(
 
 function mapTorrents(md: YtsMovie): TorrentInfo[] {
   if (!md.torrents?.length) return [];
+  const labelTitle = md.title_long || md.title || "movie";
   return sortTorrents(
-    md.torrents.map((t) => ({
-      ...t,
-      title: `${md.title} ${md.year ? `(${md.year})` : ""} - ${t.quality} ${t.type}`,
-      source: "YTS",
-      trustScore: calculateTrustScore(t),
-      download_count: t.seeds + t.peers,
-      uploader: "YTS.MX",
-      language: md.language || "English",
-      description: md.description_full || "",
-      rating: md.rating,
-      runtime: md.runtime,
-      genres: md.genres,
-      is_main_movie: true,
-      imdb_code: md.imdb_code,
-      yt_trailer_code: md.yt_trailer_code,
-      download_url: t.url || t.download_url,
-      quality_details: `${t.quality} ${t.type}`,
-      resolution: t.quality,
-      encoding: t.type,
-      hash: t.hash,
-    }))
+    md.torrents.map((t) => {
+      const hash = t.hash || t.infoHash || "";
+      return {
+        ...t,
+        title: `${md.title} ${md.year ? `(${md.year})` : ""} - ${t.quality} ${t.type}`,
+        source: "YTS",
+        trustScore: calculateTrustScore(t),
+        download_count: (t.seeds || 0) + (t.peers || 0),
+        uploader: "YTS.MX",
+        language: md.language || "English",
+        description: md.description_full || "",
+        rating: md.rating,
+        runtime: md.runtime,
+        genres: md.genres,
+        is_main_movie: true,
+        imdb_code: md.imdb_code,
+        yt_trailer_code: md.yt_trailer_code,
+        download_url: t.url || t.download_url,
+        magnetLink: hash ? buildMagnetUrl(hash, labelTitle) : t.magnetLink || "",
+        quality_details: `${t.quality} ${t.type}`,
+        resolution: t.quality,
+        encoding: t.type,
+        hash,
+        infoHash: hash,
+      };
+    })
   );
 }
 
 export const MovieProcess = React.memo(
-  ({ content, currentPage, setCurrentPage }: MovieProcessProps) => {
+  ({ content, currentPage, setCurrentPage, itemsPerPage }: MovieProcessProps) => {
     const cacheKey = content
       ? `${content.id}:${content.imdb_id || content.title || ""}`
       : "";
     const cached = cacheKey ? ytsMovieCache.get(cacheKey) : undefined;
 
     const [isLoading, setIsLoading] = useState(!cached);
+    const [loadingStage, setLoadingStage] = useState(
+      "Scanning fastest release mirrors"
+    );
     const [unreachable, setUnreachable] = useState(false);
     const [notFound, setNotFound] = useState(cached?.status === "not_found");
     const [retryCount, setRetryCount] = useState(0);
+    const [downloadingHash, setDownloadingHash] = useState<string | null>(null);
     const [ytsMovie, setYtsMovie] = useState<MovieDetails | null>(
       cached?.ytsMovie ?? null
     );
@@ -197,52 +243,89 @@ export const MovieProcess = React.memo(
     const handleTorrentDownload = useCallback(
       async (torrent: TorrentInfo) => {
         if (!torrent.download_url) return;
+        const hashKey = torrent.hash || torrent.infoHash || torrent.download_url;
+        setDownloadingHash(hashKey);
         try {
-          const response = await fetch(torrent.download_url);
+          const response = await fetch(torrent.download_url, {
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const blob = await response.blob();
           const url = window.URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
-          a.download = `${ytsMovie?.title_long || "movie"}-${torrent.quality}.torrent`;
+          a.download = `${ytsMovie?.title_long || content?.title || "movie"}-${
+            torrent.quality
+          }.torrent`;
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
           window.URL.revokeObjectURL(url);
-        } catch (err) {
-          console.error("Download failed:", err);
+          toast.success(`Downloading ${torrent.quality} .torrent file`);
+        } catch {
+          // Seamless fallback when direct blob fetch is blocked by CORS
+          window.open(torrent.download_url, "_blank", "noopener,noreferrer");
+          toast.success("Opened direct .torrent download");
+        } finally {
+          setDownloadingHash(null);
         }
       },
-      [ytsMovie?.title_long]
+      [ytsMovie?.title_long, content?.title]
     );
 
     const handleMagnetDownload = useCallback(
       (torrent: TorrentInfo) => {
-        if (!torrent.hash) return;
-        const magnet = `magnet:?xt=urn:btih:${torrent.hash}&dn=${encodeURIComponent(
-          ytsMovie?.title_long || ""
-        )}${ENCODED_TRACKERS}`;
+        const hash = torrent.hash || torrent.infoHash;
+        const magnet =
+          torrent.magnetLink ||
+          (hash
+            ? buildMagnetUrl(hash, ytsMovie?.title_long || content?.title || "")
+            : "");
+        if (!magnet) return;
         window.open(magnet, "_blank");
       },
-      [ytsMovie?.title_long]
+      [ytsMovie?.title_long, content?.title]
+    );
+
+    const handleCopyMagnet = useCallback(
+      async (torrent: TorrentInfo) => {
+        const hash = torrent.hash || torrent.infoHash;
+        const magnet =
+          torrent.magnetLink ||
+          (hash
+            ? buildMagnetUrl(hash, ytsMovie?.title_long || content?.title || "")
+            : "");
+        if (!magnet) return;
+        try {
+          await navigator.clipboard.writeText(magnet);
+          toast.success("Magnet link copied to clipboard");
+        } catch {
+          toast.error("Couldn't copy magnet link");
+        }
+      },
+      [ytsMovie?.title_long, content?.title]
     );
 
     useEffect(() => {
       if (!content?.title) return;
 
-      if (retryCount === 0 && cacheKey && ytsMovieCache.has(cacheKey)) {
-        const hit = ytsMovieCache.get(cacheKey)!;
-        setYtsMovie(hit.ytsMovie);
-        setTorrents(hit.torrents);
-        setNotFound(hit.status === "not_found");
-        setUnreachable(false);
-        setIsLoading(false);
-        return;
+      if (retryCount === 0 && cacheKey) {
+        const hit = ytsMovieCache.get(cacheKey);
+        if (hit) {
+          setYtsMovie(hit.ytsMovie);
+          setTorrents(hit.torrents);
+          setNotFound(hit.status === "not_found");
+          setUnreachable(false);
+          setIsLoading(false);
+          return;
+        }
       }
 
-      let cancelled = false;
+      const controller = new AbortController();
 
       const run = async () => {
         setIsLoading(true);
+        setLoadingStage("Scanning fastest release mirrors");
         setUnreachable(false);
         setNotFound(false);
         setTorrents([]);
@@ -254,13 +337,22 @@ export const MovieProcess = React.memo(
 
         type ListResp = { data?: { movies?: YtsMovie[] } };
 
-        let result = await ytsGet(`/list_movies.json?query_term=${q1}`);
-        if (cancelled) return;
+        let result = await ytsGet(
+          `/list_movies.json?query_term=${q1}`,
+          controller.signal,
+          setLoadingStage
+        );
+        if (controller.signal.aborted) return;
         let movies = (result?.data as ListResp)?.data?.movies;
 
         if (!movies?.length && content.imdb_id && content.title) {
-          result = await ytsGet(`/list_movies.json?query_term=${q2}`);
-          if (cancelled) return;
+          setLoadingStage("Matching title across release index...");
+          result = await ytsGet(
+            `/list_movies.json?query_term=${q2}`,
+            controller.signal,
+            setLoadingStage
+          );
+          if (controller.signal.aborted) return;
           movies = (result?.data as ListResp)?.data?.movies;
         }
 
@@ -272,7 +364,7 @@ export const MovieProcess = React.memo(
 
         if (!movies?.length) {
           if (cacheKey) {
-            setYtsMovieCache(cacheKey, {
+            ytsMovieCache.set(cacheKey, {
               status: "not_found",
               ytsMovie: null,
               torrents: [],
@@ -297,10 +389,12 @@ export const MovieProcess = React.memo(
         let resolvedTorrents = mapTorrents(matched);
 
         if (!resolvedTorrents.length) {
+          setLoadingStage("Collecting quality details...");
           const detailsResult = await ytsGet(
-            `/movie_details.json?movie_id=${matched.id}`
+            `/movie_details.json?movie_id=${matched.id}`,
+            controller.signal
           );
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           type DetailsResp = {
             status?: string;
             data?: { movie?: YtsMovie };
@@ -313,7 +407,7 @@ export const MovieProcess = React.memo(
 
         if (resolvedTorrents.length) {
           if (cacheKey) {
-            setYtsMovieCache(cacheKey, {
+            ytsMovieCache.set(cacheKey, {
               status: "ok",
               ytsMovie: movieDetails,
               torrents: resolvedTorrents,
@@ -322,7 +416,7 @@ export const MovieProcess = React.memo(
           setTorrents(resolvedTorrents);
         } else {
           if (cacheKey) {
-            setYtsMovieCache(cacheKey, {
+            ytsMovieCache.set(cacheKey, {
               status: "not_found",
               ytsMovie: movieDetails,
               torrents: [],
@@ -336,7 +430,7 @@ export const MovieProcess = React.memo(
 
       run();
       return () => {
-        cancelled = true;
+        controller.abort();
       };
     }, [
       cacheKey,
@@ -347,85 +441,104 @@ export const MovieProcess = React.memo(
       retryCount,
     ]);
 
-    if (isLoading) return <LoadingIndicator />;
-
-    if (unreachable) {
-      return (
-        <div className="glass-chip flex flex-col items-center gap-5 p-8 rounded-[20px] text-center">
-          <AlertTriangle className="w-10 h-10 text-amber-400" />
-          <div>
-            <p className="text-white font-semibold text-lg">
-              Download Service Unavailable
-            </p>
-            <p className="text-neutral-400 text-sm mt-1 max-w-sm">
-              All YTS mirror servers are currently unreachable. This may be a
-              temporary outage. Try again shortly or search manually.
-            </p>
-          </div>
-          <div className="flex flex-wrap justify-center gap-3">
-            <button
-              onClick={() => setRetryCount((c) => c + 1)}
-              className="btn-glass px-4 py-2 text-sm"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Retry
-            </button>
-            {content?.title && (
-              <a
-                href={`https://yts.ag/browse-movies/${encodeURIComponent(
-                  content.title
-                )}/all/all/0/latest/0/all`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-primary px-4 py-2 text-sm"
-              >
-                <ExternalLink className="w-4 h-4" />
-                Search on YTS
-              </a>
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    if (notFound) {
-      return (
-        <div className="glass-chip flex flex-col items-center gap-4 p-8 rounded-[20px] text-center">
-          <Download className="w-10 h-10 text-neutral-400" />
-          <div>
-            <p className="text-white font-semibold text-lg">
-              Not Available on YTS
-            </p>
-            <p className="text-neutral-400 text-sm mt-1">
-              This title isn't indexed on YTS yet.
-            </p>
-          </div>
-          {content?.title && (
-            <a
-              href={`https://yts.ag/browse-movies/${encodeURIComponent(
-                content.title
-              )}/all/all/0/latest/0/all`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-glass px-4 py-2 text-sm"
-            >
-              <ExternalLink className="w-4 h-4" />
-              Search "{content.title}" on YTS
-            </a>
-          )}
-        </div>
-      );
-    }
+    const reduceMotion = isLowRamOrReducedMotion();
+    const stateKey = isLoading
+      ? "loading"
+      : unreachable
+      ? "unreachable"
+      : notFound
+      ? "not-found"
+      : "ready";
 
     return (
-      <TorrentList
-        torrents={torrents}
-        currentPage={currentPage}
-        itemsPerPage={5}
-        onPageChange={setCurrentPage}
-        onDownload={handleTorrentDownload}
-        onMagnetDownload={handleMagnetDownload}
-      />
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={stateKey}
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={reduceMotion ? undefined : { opacity: 0, y: -4 }}
+          transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
+        >
+          {isLoading ? (
+            <LoadingIndicator
+              variant="movie"
+              statusText={loadingStage}
+              rows={4}
+            />
+          ) : unreachable ? (
+            <div className="glass-chip flex flex-col items-center gap-5 p-8 rounded-[20px] text-center">
+              <AlertTriangle className="w-10 h-10 text-amber-400" />
+              <div>
+                <p className="text-white font-semibold text-lg">
+                  Download Service Unavailable
+                </p>
+                <p className="text-neutral-400 text-sm mt-1 max-w-sm">
+                  All YTS mirror servers are currently unreachable. This may be a
+                  temporary outage. Try again shortly or search manually.
+                </p>
+              </div>
+              <div className="flex flex-wrap justify-center gap-3">
+                <button
+                  onClick={() => setRetryCount((c) => c + 1)}
+                  className="btn-glass px-4 py-2 text-sm"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Retry
+                </button>
+                {content?.title && (
+                  <a
+                    href={`https://yts.ag/browse-movies/${encodeURIComponent(
+                      content.title
+                    )}/all/all/0/latest/0/all`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary px-4 py-2 text-sm"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    Search on YTS
+                  </a>
+                )}
+              </div>
+            </div>
+          ) : notFound ? (
+            <div className="glass-chip flex flex-col items-center gap-4 p-8 rounded-[20px] text-center">
+              <Download className="w-10 h-10 text-neutral-400" />
+              <div>
+                <p className="text-white font-semibold text-lg">
+                  Not Available on YTS
+                </p>
+                <p className="text-neutral-400 text-sm mt-1">
+                  This title isn't indexed on YTS yet.
+                </p>
+              </div>
+              {content?.title && (
+                <a
+                  href={`https://yts.ag/browse-movies/${encodeURIComponent(
+                    content.title
+                  )}/all/all/0/latest/0/all`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-glass px-4 py-2 text-sm"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Search "{content.title}" on YTS
+                </a>
+              )}
+            </div>
+          ) : (
+            <TorrentList
+              torrents={torrents}
+              currentPage={currentPage}
+              itemsPerPage={itemsPerPage || 5}
+              onPageChange={setCurrentPage}
+              onDownload={handleTorrentDownload}
+              onMagnetDownload={handleMagnetDownload}
+              onCopyMagnet={handleCopyMagnet}
+              downloadingHash={downloadingHash}
+            />
+          )}
+        </motion.div>
+      </AnimatePresence>
     );
   }
 );

@@ -21,7 +21,7 @@ interface InfoHeroProps {
   type: string | undefined;
 }
 
-export const InfoHero: React.FC<InfoHeroProps> = ({
+export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
   content,
   trailer,
   openModal,
@@ -245,4 +245,4 @@ export const InfoHero: React.FC<InfoHeroProps> = ({
       </motion.div>
     </div>
   );
-};
+});

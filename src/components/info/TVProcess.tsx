@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback, useRef } from "react";
-import { motion } from "framer-motion";
+import React, { useEffect, useState, useCallback, useRef } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { LIQUID_LENS_CLASS } from "../common/LiquidGlassControls";
 import { Movie, TMDBEpisode, TMDBSeason } from "../../types/movie";
@@ -8,6 +8,12 @@ import EpisodeList from "./EpisodeList";
 import axios from "axios";
 import { TorrentInfo } from "@/types/torrent";
 import LoadingIndicator from "./LoadingIndicator";
+import {
+  eztvShowCache,
+  seasonEpisodesCache,
+  GroupedShowTorrents,
+  isLowRamOrReducedMotion,
+} from "../../utils/downloadCache";
 
 interface TVProcessProps {
   content: Movie;
@@ -21,6 +27,7 @@ interface TVProcessProps {
 }
 
 const EZTV_BASE_URL = "/api/eztv";
+const EZTV_MAX_BG_PAGES = 5;
 
 interface EztvTorrent {
   id: number;
@@ -36,29 +43,17 @@ interface EztvTorrent {
   date_released_unix: number;
 }
 
-const EZTV_CACHE_MAX = 30;
-const SEASON_EPISODES_CACHE_MAX = 50;
-
-const eztvShowCache = new Map<
-  string,
-  { [season: number]: { [ep: number]: TorrentInfo[] } }
->();
-
-const seasonEpisodesCache = new Map<string, TMDBEpisode[]>();
+interface EztvResponse {
+  torrents_count?: number;
+  limit?: number;
+  page?: number;
+  torrents?: EztvTorrent[];
+}
 
 const EMPTY_SEASON_TORRENTS: { [ep: string]: TorrentInfo[] } = {};
 
-function setBoundedMapEntry<T>(map: Map<string, T>, max: number, key: string, value: T) {
-  if (map.has(key)) {
-    map.delete(key);
-  } else if (map.size >= max) {
-    const oldestKey = map.keys().next().value;
-    if (oldestKey !== undefined) {
-      map.delete(oldestKey);
-    }
-  }
-  map.set(key, value);
-}
+// Deduplicates concurrent season fetches (e.g., hover prefetch + immediate click)
+const inflightSeasonRequests = new Map<string, Promise<TMDBEpisode[]>>();
 
 function parseQuality(title: string): string {
   if (/2160p|4k/i.test(title)) return "2160p";
@@ -68,475 +63,653 @@ function parseQuality(title: string): string {
   return "Unknown";
 }
 
-export const TVProcess = ({
-  content,
-  selectedSeason,
-  setSelectedSeason,
-  selectedQuality,
-  setSelectedQuality,
-  currentPage,
-  setCurrentPage,
-  itemsPerPage,
-}: TVProcessProps) => {
-  const [seasons, setSeasons] = useState<TMDBSeason[]>([]);
-  const [episodes, setEpisodes] = useState<TMDBEpisode[]>([]);
-  const [torrentsBySeason, setTorrentsBySeason] = useState<{
-    [season: number]: { [ep: string]: TorrentInfo[] };
-  }>({});
-  const torrentsBySeasonRef = useRef<{
-    [season: number]: { [ep: string]: TorrentInfo[] };
-  }>({});
-  const prevContentIdRef = useRef(content?.id);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loadingSeasons, setLoadingSeasons] = useState<number[]>([]);
-  const [loadingTorrents, setLoadingTorrents] = useState<number[]>([]);
-  const [isSeasonDropdownOpen, setIsSeasonDropdownOpen] = useState(false);
-  const seasonListRef = useRef<HTMLDivElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-  const [showNavigation, setShowNavigation] = useState(false);
+function mergeEztvTorrents(
+  base: GroupedShowTorrents,
+  rawTorrents: EztvTorrent[]
+): GroupedShowTorrents {
+  const next: GroupedShowTorrents = {};
+  for (const sKey of Object.keys(base)) {
+    const sNum = Number(sKey);
+    next[sNum] = {};
+    for (const eKey of Object.keys(base[sNum])) {
+      next[sNum][Number(eKey)] = [...base[sNum][Number(eKey)]];
+    }
+  }
 
-  const scrollSeasons = (direction: "left" | "right") => {
-    if (!seasonListRef.current) return;
-    const scrollAmount = 280;
-    const currentScroll = seasonListRef.current.scrollLeft;
-    seasonListRef.current.scrollTo({
-      left:
-        direction === "left"
-          ? currentScroll - scrollAmount
-          : currentScroll + scrollAmount,
-      behavior: "smooth",
+  const seenHashes = new Set<string>();
+  for (const sNum of Object.keys(next)) {
+    const eps = next[Number(sNum)];
+    for (const eNum of Object.keys(eps)) {
+      for (const item of eps[Number(eNum)]) {
+        if (item.hash) seenHashes.add(item.hash);
+      }
+    }
+  }
+
+  for (const t of rawTorrents) {
+    const sNum = parseInt(t.season, 10);
+    const eNum = parseInt(t.episode, 10);
+    if (!sNum || !eNum) continue;
+    if (t.hash && seenHashes.has(t.hash)) continue;
+    if (t.hash) seenHashes.add(t.hash);
+
+    if (!next[sNum]) next[sNum] = {};
+    if (!next[sNum][eNum]) next[sNum][eNum] = [];
+
+    const quality = parseQuality(t.title);
+    const sizeNum = parseInt(t.size_bytes, 10) || 0;
+
+    next[sNum][eNum].push({
+      url: t.torrent_url,
+      hash: t.hash,
+      quality,
+      type: "web",
+      seeds: t.seeds || 0,
+      peers: t.peers || 0,
+      size: sizeNum
+        ? `${(sizeNum / 1073741824).toFixed(2)} GB`
+        : "Unknown",
+      infoHash: t.hash,
+      provider: "EZTV",
+      resolution: quality,
+      is_main_movie: false,
+      download_url: t.torrent_url,
+      magnetLink: t.magnet_url,
+      trustScore: t.seeds > 50 ? 90 : t.seeds > 10 ? 70 : 50,
+      size_bytes: sizeNum,
+      date_uploaded: t.date_released_unix
+        ? new Date(t.date_released_unix * 1000).toISOString()
+        : "",
     });
-  };
+  }
 
-  const checkNavigationNeeded = useCallback(() => {
-    if (seasonListRef.current) {
-      const { scrollWidth, clientWidth } = seasonListRef.current;
-      setShowNavigation(scrollWidth > clientWidth);
+  for (const sKey of Object.keys(next)) {
+    const sMap = next[Number(sKey)];
+    for (const eKey of Object.keys(sMap)) {
+      sMap[Number(eKey)].sort((a, b) => (b.seeds || 0) - (a.seeds || 0));
     }
-  }, []);
+  }
 
-  useEffect(() => {
-    checkNavigationNeeded();
-    let rafId: number | null = null;
-    const handleResize = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        checkNavigationNeeded();
+  return next;
+}
+
+async function fetchSeasonEpisodesCached(
+  tvId: number,
+  seasonNumber: number
+): Promise<TMDBEpisode[]> {
+  const cacheKey = `${tvId}:${seasonNumber}`;
+  const cached = seasonEpisodesCache.get(cacheKey);
+  if (cached) return cached;
+
+  const existing = inflightSeasonRequests.get(cacheKey);
+  if (existing) return existing;
+
+  const promise = axios
+    .get(
+      `https://api.themoviedb.org/3/tv/${tvId}/season/${seasonNumber}?api_key=${
+        import.meta.env.VITE_TMDB_API_KEY
+      }`
+    )
+    .then((res) => {
+      const fetchedEps: TMDBEpisode[] = res.data?.episodes || [];
+      seasonEpisodesCache.set(cacheKey, fetchedEps);
+      return fetchedEps;
+    })
+    .finally(() => {
+      inflightSeasonRequests.delete(cacheKey);
+    });
+
+  inflightSeasonRequests.set(cacheKey, promise);
+  return promise;
+}
+
+export const TVProcess = React.memo(
+  ({
+    content,
+    selectedSeason,
+    setSelectedSeason,
+    selectedQuality,
+    setSelectedQuality,
+    currentPage,
+    setCurrentPage,
+    itemsPerPage,
+  }: TVProcessProps) => {
+    const initialSeasonCacheKey =
+      content?.id && selectedSeason ? `${content.id}:${selectedSeason}` : "";
+    const initialCachedEpisodes = initialSeasonCacheKey
+      ? seasonEpisodesCache.get(initialSeasonCacheKey) ?? []
+      : [];
+    const initialNumericImdb = content?.imdb_id?.replace(/^tt/i, "") || "";
+    const initialCachedTorrents = initialNumericImdb
+      ? eztvShowCache.get(initialNumericImdb)?.grouped ?? {}
+      : {};
+
+    const [seasons, setSeasons] = useState<TMDBSeason[]>(() => {
+      const embedded = (content as Movie & { seasons?: TMDBSeason[] }).seasons;
+      return Array.isArray(embedded)
+        ? embedded.filter((s) => s.season_number > 0)
+        : [];
+    });
+    const [episodes, setEpisodes] = useState<TMDBEpisode[]>(
+      initialCachedEpisodes
+    );
+    const [torrentsBySeason, setTorrentsBySeason] = useState<{
+      [season: number]: { [ep: string]: TorrentInfo[] };
+    }>(initialCachedTorrents);
+    const torrentsBySeasonRef = useRef<{
+      [season: number]: { [ep: string]: TorrentInfo[] };
+    }>(initialCachedTorrents);
+    const prevContentIdRef = useRef(content?.id);
+
+    const [isLoading, setIsLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [loadingSeasonNumber, setLoadingSeasonNumber] = useState<
+      number | null
+    >(null);
+    const [isFetchingTorrents, setIsFetchingTorrents] = useState(false);
+    const [isSeasonDropdownOpen, setIsSeasonDropdownOpen] = useState(false);
+    const seasonListRef = useRef<HTMLDivElement>(null);
+    const dropdownRef = useRef<HTMLDivElement>(null);
+    const [showNavigation, setShowNavigation] = useState(false);
+
+    const reduceMotion = isLowRamOrReducedMotion();
+
+    const scrollSeasons = useCallback((direction: "left" | "right") => {
+      if (!seasonListRef.current) return;
+      const scrollAmount = 280;
+      const currentScroll = seasonListRef.current.scrollLeft;
+      seasonListRef.current.scrollTo({
+        left:
+          direction === "left"
+            ? currentScroll - scrollAmount
+            : currentScroll + scrollAmount,
+        behavior: "smooth",
       });
-    };
-    window.addEventListener("resize", handleResize, { passive: true });
-    return () => {
-      window.removeEventListener("resize", handleResize);
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
+    }, []);
+
+    const checkNavigationNeeded = useCallback(() => {
+      if (seasonListRef.current) {
+        const { scrollWidth, clientWidth } = seasonListRef.current;
+        setShowNavigation(scrollWidth > clientWidth);
       }
-    };
-  }, [checkNavigationNeeded, seasons]);
+    }, []);
 
-  useEffect(() => {
-    const handleOutside = (e: MouseEvent) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(e.target as Node)
-      ) {
-        setIsSeasonDropdownOpen(false);
-      }
-    };
-    if (isSeasonDropdownOpen) {
-      document.addEventListener("mousedown", handleOutside);
-    }
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [isSeasonDropdownOpen]);
-
-  // Reset per-show season torrent/episode state if content.id changes without unmount
-  useEffect(() => {
-    if (prevContentIdRef.current !== content?.id) {
-      prevContentIdRef.current = content?.id;
-      torrentsBySeasonRef.current = {};
-      setTorrentsBySeason({});
-      setEpisodes([]);
-    }
-  }, [content?.id]);
-
-  // Fetch seasons (reuse content.seasons when already present from Info.tsx)
-  useEffect(() => {
-    if (!content?.id) return;
-    const controller = new AbortController();
-
-    const fetchSeasons = async () => {
-      const embeddedSeasons = (
-        content as Movie & { seasons?: TMDBSeason[] }
-      ).seasons;
-      if (Array.isArray(embeddedSeasons) && embeddedSeasons.length > 0) {
-        const filtered = embeddedSeasons.filter((s) => s.season_number > 0);
-        setSeasons(filtered);
-        if (!selectedSeason && filtered.length > 0) {
-          setSelectedSeason(filtered[0].season_number);
+    useEffect(() => {
+      checkNavigationNeeded();
+      let rafId: number | null = null;
+      const handleResize = () => {
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          checkNavigationNeeded();
+        });
+      };
+      window.addEventListener("resize", handleResize, { passive: true });
+      return () => {
+        window.removeEventListener("resize", handleResize);
+        if (rafId !== null) {
+          window.cancelAnimationFrame(rafId);
         }
+      };
+    }, [checkNavigationNeeded, seasons]);
+
+    useEffect(() => {
+      const handleOutside = (e: MouseEvent) => {
+        if (
+          dropdownRef.current &&
+          !dropdownRef.current.contains(e.target as Node)
+        ) {
+          setIsSeasonDropdownOpen(false);
+        }
+      };
+      if (isSeasonDropdownOpen) {
+        document.addEventListener("mousedown", handleOutside);
+      }
+      return () => document.removeEventListener("mousedown", handleOutside);
+    }, [isSeasonDropdownOpen]);
+
+    // Reset per-show season torrent/episode state if content.id changes without unmount
+    useEffect(() => {
+      if (prevContentIdRef.current !== content?.id) {
+        prevContentIdRef.current = content?.id;
+        const nextImdb = content?.imdb_id?.replace(/^tt/i, "") || "";
+        const cachedShow = nextImdb
+          ? eztvShowCache.get(nextImdb)?.grouped ?? {}
+          : {};
+        torrentsBySeasonRef.current = cachedShow;
+        setTorrentsBySeason(cachedShow);
+        setEpisodes([]);
+      }
+    }, [content?.id, content?.imdb_id]);
+
+    // Fetch seasons (reuse content.seasons when already present from Info.tsx)
+    useEffect(() => {
+      if (!content?.id) return;
+      const controller = new AbortController();
+
+      const fetchSeasons = async () => {
+        const embeddedSeasons = (
+          content as Movie & { seasons?: TMDBSeason[] }
+        ).seasons;
+        if (Array.isArray(embeddedSeasons) && embeddedSeasons.length > 0) {
+          const filtered = embeddedSeasons.filter((s) => s.season_number > 0);
+          setSeasons(filtered);
+          if (!selectedSeason && filtered.length > 0) {
+            setSelectedSeason(filtered[0].season_number);
+          }
+          return;
+        }
+
+        setIsLoading(true);
+        try {
+          const response = await axios.get(
+            `https://api.themoviedb.org/3/tv/${content.id}?api_key=${
+              import.meta.env.VITE_TMDB_API_KEY
+            }`,
+            { signal: controller.signal }
+          );
+          if (controller.signal.aborted) return;
+          const filteredSeasons = (response.data.seasons || []).filter(
+            (season: TMDBSeason) => season.season_number > 0
+          );
+          setSeasons(filteredSeasons);
+          if (!selectedSeason && filteredSeasons.length > 0) {
+            setSelectedSeason(filteredSeasons[0].season_number);
+          }
+        } catch (err) {
+          if (controller.signal.aborted || axios.isCancel(err)) return;
+          console.error("Error fetching seasons:", err);
+          setError("Failed to load seasons");
+        } finally {
+          if (!controller.signal.aborted) {
+            setIsLoading(false);
+          }
+        }
+      };
+      fetchSeasons();
+
+      return () => controller.abort();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [content?.id]);
+
+    // Fetch EZTV torrents (page 1 immediately + background pagination for multi-season shows)
+    const loadShowTorrents = useCallback(
+      async (imdbId: string, signal: AbortSignal) => {
+        const numericImdbId = imdbId.replace(/^tt/i, "");
+        if (!numericImdbId) return;
+
+        const cached = eztvShowCache.get(numericImdbId);
+        if (cached) {
+          torrentsBySeasonRef.current = cached.grouped;
+          setTorrentsBySeason(cached.grouped);
+          setIsFetchingTorrents(false);
+          if (cached.complete) return;
+        } else {
+          setIsFetchingTorrents(true);
+        }
+
+        try {
+          const page1Res = await axios.get<EztvResponse>(
+            `${EZTV_BASE_URL}/get-torrents?imdb_id=${numericImdbId}&limit=100&page=1`,
+            { signal }
+          );
+          if (signal.aborted) return;
+
+          const page1Torrents = page1Res.data?.torrents || [];
+          const totalCount = page1Res.data?.torrents_count || page1Torrents.length;
+          let merged = mergeEztvTorrents({}, page1Torrents);
+          const totalPages = Math.min(
+            EZTV_MAX_BG_PAGES,
+            Math.ceil(totalCount / 100)
+          );
+
+          torrentsBySeasonRef.current = merged;
+          setTorrentsBySeason(merged);
+          setIsFetchingTorrents(false);
+          eztvShowCache.set(numericImdbId, {
+            grouped: merged,
+            complete: totalPages <= 1,
+          });
+
+          // Silently load remaining EZTV pages in the background for multi-season shows
+          if (totalPages > 1) {
+            for (let page = 2; page <= totalPages; page++) {
+              if (signal.aborted) return;
+              try {
+                const res = await axios.get<EztvResponse>(
+                  `${EZTV_BASE_URL}/get-torrents?imdb_id=${numericImdbId}&limit=100&page=${page}`,
+                  { signal }
+                );
+                if (signal.aborted) return;
+                const more = res.data?.torrents || [];
+                if (!more.length) break;
+                merged = mergeEztvTorrents(merged, more);
+                torrentsBySeasonRef.current = merged;
+                setTorrentsBySeason(merged);
+                eztvShowCache.set(numericImdbId, {
+                  grouped: merged,
+                  complete: page === totalPages,
+                });
+              } catch {
+                break;
+              }
+            }
+          }
+        } catch (err) {
+          if (signal.aborted || axios.isCancel(err)) return;
+          console.error("Error fetching EZTV show torrents:", err);
+          setIsFetchingTorrents(false);
+        }
+      },
+      []
+    );
+
+    // Trigger EZTV show fetch once per show (in parallel with TMDB season fetch!)
+    useEffect(() => {
+      if (!content?.imdb_id) return;
+      const controller = new AbortController();
+      loadShowTorrents(content.imdb_id, controller.signal);
+      return () => controller.abort();
+    }, [content?.imdb_id, loadShowTorrents]);
+
+    // Prefetch a season silently (called on tab hover / focus or adjacent season)
+    const prefetchSeason = useCallback(
+      (seasonNumber: number) => {
+        if (!content?.id || seasonNumber <= 0) return;
+        const cacheKey = `${content.id}:${seasonNumber}`;
+        if (seasonEpisodesCache.has(cacheKey)) return;
+        fetchSeasonEpisodesCached(content.id, seasonNumber).catch(() => {
+          // Best-effort prefetch
+        });
+      },
+      [content?.id]
+    );
+
+    // Fetch TMDB episodes for the selected season (runs in parallel with EZTV)
+    useEffect(() => {
+      if (!content?.id || !selectedSeason) return;
+      let cancelled = false;
+      const cacheKey = `${content.id}:${selectedSeason}`;
+      const cachedEps = seasonEpisodesCache.get(cacheKey);
+
+      if (cachedEps) {
+        setEpisodes(cachedEps);
+        setLoadingSeasonNumber(null);
+        // Warm next season in the background
+        const nextSeason = seasons.find(
+          (s) => s.season_number === selectedSeason + 1
+        );
+        if (nextSeason) prefetchSeason(nextSeason.season_number);
         return;
       }
 
-      setIsLoading(true);
-      try {
-        const response = await axios.get(
-          `https://api.themoviedb.org/3/tv/${content.id}?api_key=${
-            import.meta.env.VITE_TMDB_API_KEY
-          }`,
-          { signal: controller.signal }
-        );
-        if (controller.signal.aborted) return;
-        const filteredSeasons = (response.data.seasons || []).filter(
-          (season: TMDBSeason) => season.season_number > 0
-        );
-        setSeasons(filteredSeasons);
-        if (!selectedSeason && filteredSeasons.length > 0) {
-          setSelectedSeason(filteredSeasons[0].season_number);
-        }
-      } catch (err) {
-        if (controller.signal.aborted || axios.isCancel(err)) return;
-        console.error("Error fetching seasons:", err);
-        setError("Failed to load seasons");
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
-      }
-    };
-    fetchSeasons();
+      setLoadingSeasonNumber(selectedSeason);
 
-    return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [content?.id]);
+      fetchSeasonEpisodesCached(content.id, selectedSeason)
+        .then((fetchedEps) => {
+          if (cancelled) return;
+          setEpisodes(fetchedEps);
+          setLoadingSeasonNumber(null);
 
-  // Fetch all EZTV torrents for the show once and group by season + episode
-  const fetchShowTorrents = useCallback(
-    async (
-      imdbId: string,
-      signal?: AbortSignal
-    ): Promise<{ [season: number]: { [ep: number]: TorrentInfo[] } } | null> => {
-      const numericImdbId = imdbId.replace(/^tt/i, "");
-      if (!numericImdbId) return {};
-      if (eztvShowCache.has(numericImdbId)) {
-        return eztvShowCache.get(numericImdbId)!;
-      }
-
-      try {
-        const response = await axios.get(
-          `${EZTV_BASE_URL}/get-torrents?imdb_id=${numericImdbId}&limit=100`,
-          { signal }
-        );
-        if (signal?.aborted) return null;
-        const rawTorrents: EztvTorrent[] = response.data?.torrents || [];
-        const grouped: { [season: number]: { [ep: number]: TorrentInfo[] } } =
-          {};
-
-        for (const t of rawTorrents) {
-          const sNum = parseInt(t.season, 10);
-          const eNum = parseInt(t.episode, 10);
-          if (!sNum || !eNum) continue;
-          if (!grouped[sNum]) grouped[sNum] = {};
-          if (!grouped[sNum][eNum]) grouped[sNum][eNum] = [];
-
-          grouped[sNum][eNum].push({
-            url: t.torrent_url,
-            hash: t.hash,
-            quality: parseQuality(t.title),
-            type: "web",
-            seeds: t.seeds || 0,
-            peers: t.peers || 0,
-            size: t.size_bytes
-              ? `${(parseInt(t.size_bytes, 10) / 1073741824).toFixed(2)} GB`
-              : "Unknown",
-            infoHash: t.hash,
-            provider: "EZTV",
-            resolution: parseQuality(t.title),
-            is_main_movie: false,
-            download_url: t.torrent_url,
-            magnetLink: t.magnet_url,
-            trustScore: t.seeds > 50 ? 90 : t.seeds > 10 ? 70 : 50,
-            size_bytes: parseInt(t.size_bytes, 10) || 0,
-            date_uploaded: new Date(
-              t.date_released_unix * 1000
-            ).toISOString(),
-          });
-        }
-
-        for (const sKey of Object.keys(grouped)) {
-          const sMap = grouped[Number(sKey)];
-          for (const eKey of Object.keys(sMap)) {
-            sMap[Number(eKey)].sort((a, b) => (b.seeds || 0) - (a.seeds || 0));
-          }
-        }
-
-        setBoundedMapEntry(eztvShowCache, EZTV_CACHE_MAX, numericImdbId, grouped);
-        return grouped;
-      } catch (err) {
-        if (signal?.aborted || axios.isCancel(err)) return null;
-        console.error("Error fetching EZTV show torrents:", err);
-        return {};
-      }
-    },
-    []
-  );
-
-  // Fetch episodes + their torrents for a season
-  const fetchEpisodesForSeason = useCallback(
-    async (seasonNumber: number, signal?: AbortSignal) => {
-      if (!content?.id) return;
-
-      const cacheKey = `${content.id}:${seasonNumber}`;
-      let eps = seasonEpisodesCache.get(cacheKey);
-      if (!eps) {
-        setLoadingSeasons((prev) =>
-          prev.includes(seasonNumber) ? prev : [...prev, seasonNumber]
-        );
-        try {
-          const episodesResponse = await axios.get(
-            `https://api.themoviedb.org/3/tv/${
-              content.id
-            }/season/${seasonNumber}?api_key=${
-              import.meta.env.VITE_TMDB_API_KEY
-            }`,
-            { signal }
+          // Preload next season silently for instant tab switching
+          const nextSeason = seasons.find(
+            (s) => s.season_number === selectedSeason + 1
           );
-          if (signal?.aborted) return;
-          const fetchedEps: TMDBEpisode[] =
-            episodesResponse.data.episodes || [];
-          eps = fetchedEps;
-          setBoundedMapEntry(
-            seasonEpisodesCache,
-            SEASON_EPISODES_CACHE_MAX,
-            cacheKey,
-            fetchedEps
-          );
-        } catch (err) {
-          if (signal?.aborted || axios.isCancel(err)) return;
+          if (nextSeason) prefetchSeason(nextSeason.season_number);
+        })
+        .catch((err) => {
+          if (cancelled) return;
           console.error(
-            `Error fetching episodes for season ${seasonNumber}:`,
+            `Error fetching episodes for season ${selectedSeason}:`,
             err
           );
-          return;
-        } finally {
-          setLoadingSeasons((prev) => prev.filter((s) => s !== seasonNumber));
-        }
-      }
+          setLoadingSeasonNumber(null);
+        });
 
-      if (signal?.aborted) return;
-      setEpisodes(eps);
+      return () => {
+        cancelled = true;
+      };
+    }, [content?.id, selectedSeason, seasons, prefetchSeason]);
 
-      if (content.imdb_id && !torrentsBySeasonRef.current[seasonNumber]) {
-        const allGrouped = await fetchShowTorrents(content.imdb_id, signal);
-        if (signal?.aborted || !allGrouped) return;
-        const nextTorrents = {
-          ...torrentsBySeasonRef.current,
-          ...allGrouped,
-          [seasonNumber]: allGrouped[seasonNumber] || {},
-        };
-        torrentsBySeasonRef.current = nextTorrents;
-        setTorrentsBySeason(nextTorrents);
-        setLoadingTorrents([]);
-      }
-    },
-    [content?.id, content?.imdb_id, fetchShowTorrents]
-  );
+    const handleWatchEpisode = useCallback((episode: TMDBEpisode) => {
+      console.log("Watch episode:", episode);
+    }, []);
 
-  useEffect(() => {
-    if (!selectedSeason) return;
-    const controller = new AbortController();
-    fetchEpisodesForSeason(selectedSeason, controller.signal);
-    return () => controller.abort();
-  }, [selectedSeason, fetchEpisodesForSeason]);
+    if (error) return <ErrorMessage message={error} />;
+    if (isLoading) {
+      return (
+        <LoadingIndicator
+          variant="tv"
+          statusText="Loading series seasons"
+          rows={4}
+        />
+      );
+    }
 
-  const handleWatchEpisode = useCallback((episode: TMDBEpisode) => {
-    console.log("Watch episode:", episode);
-  }, []);
+    const currentTorrents =
+      torrentsBySeason[selectedSeason] || EMPTY_SEASON_TORRENTS;
+    const activeSeasonMeta = seasons.find(
+      (s) => s.season_number === selectedSeason
+    );
+    const isSwitchingSeason = loadingSeasonNumber === selectedSeason;
 
-  if (error) return <ErrorMessage message={error} />;
-  if (isLoading) return <LoadingIndicator />;
+    return (
+      <div className="space-y-6">
+        {/* Season Selector */}
+        <div className="relative z-20" ref={dropdownRef}>
+          {/* Mobile Frosted Dropdown */}
+          <div className="md:hidden">
+            <button
+              type="button"
+              onClick={() => setIsSeasonDropdownOpen((v) => !v)}
+              className="glass-chip w-full flex items-center justify-between gap-2 px-4 py-3 rounded-[18px] text-white"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-xs uppercase tracking-wider text-neutral-400 font-medium">
+                  Season
+                </span>
+                <span className="text-sm font-semibold text-white">
+                  Season {selectedSeason || 1}
+                </span>
+                {isSwitchingSeason && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-300" />
+                )}
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-neutral-300 transition-transform duration-200 ${
+                  isSeasonDropdownOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
 
-  const currentTorrents =
-    torrentsBySeason[selectedSeason] || EMPTY_SEASON_TORRENTS;
-  const activeSeasonMeta = seasons.find(
-    (s) => s.season_number === selectedSeason
-  );
+            <AnimatePresence>
+              {isSeasonDropdownOpen && (
+                <motion.div
+                  initial={reduceMotion ? false : { opacity: 0, y: -6, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={reduceMotion ? undefined : { opacity: 0, y: -6, scale: 0.98 }}
+                  transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+                  className="liquid-glass liquid-glass-strong absolute z-40 w-full mt-2 p-2 rounded-[20px] max-h-[60vh] overflow-y-auto space-y-1 origin-top"
+                >
+                  {seasons.map((season) => {
+                    const active = selectedSeason === season.season_number;
+                    const isThisLoading =
+                      loadingSeasonNumber === season.season_number;
+                    return (
+                      <button
+                        type="button"
+                        key={season.season_number}
+                        onClick={() => {
+                          setSelectedSeason(season.season_number);
+                          setIsSeasonDropdownOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-4 py-2.5 rounded-[14px] text-sm transition-colors ${
+                          active
+                            ? "bg-white text-neutral-950 font-semibold"
+                            : "text-neutral-200 hover:bg-white/10"
+                        }`}
+                      >
+                        <span>Season {season.season_number}</span>
+                        {isThisLoading && (
+                          <Loader2 className="w-4 h-4 animate-spin text-neutral-400" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
 
-  return (
-    <div className="space-y-6">
-      {/* Season Selector */}
-      <div className="relative z-20" ref={dropdownRef}>
-        {/* Mobile Frosted Dropdown */}
-        <div className="md:hidden">
-          <button
-            onClick={() => setIsSeasonDropdownOpen(!isSeasonDropdownOpen)}
-            className="glass-chip w-full flex items-center justify-between gap-2 px-4 py-3 rounded-[18px] text-white"
-          >
-            <div className="flex items-center gap-2">
-              <span className="text-xs uppercase tracking-wider text-neutral-400 font-medium">
-                Season
-              </span>
-              <span className="text-sm font-semibold text-white">
-                Season {selectedSeason || 1}
-              </span>
+          {/* Desktop Frosted Season Tabs */}
+          <div className="hidden md:block">
+            <div className="glass-chip relative flex items-center rounded-[20px] p-1.5">
+              {showNavigation && (
+                <button
+                  type="button"
+                  onClick={() => scrollSeasons("left")}
+                  className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0 mr-1 transition-colors"
+                  aria-label="Scroll seasons left"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              )}
+
+              <div
+                ref={seasonListRef}
+                className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-none scroll-smooth flex-1"
+              >
+                {seasons.map((season) => {
+                  const active = selectedSeason === season.season_number;
+                  const isThisLoading =
+                    loadingSeasonNumber === season.season_number;
+                  return (
+                    <button
+                      type="button"
+                      key={season.season_number}
+                      onClick={() => setSelectedSeason(season.season_number)}
+                      onMouseEnter={() => prefetchSeason(season.season_number)}
+                      onFocus={() => prefetchSeason(season.season_number)}
+                      className={`relative flex-shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                        active
+                          ? "text-white font-semibold"
+                          : "text-neutral-400 hover:text-neutral-200"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="tv-season-tab-lens"
+                          transition={{
+                            type: "spring",
+                            stiffness: 500,
+                            damping: 36,
+                            mass: 0.75,
+                          }}
+                          className={LIQUID_LENS_CLASS}
+                        />
+                      )}
+                      <span className="relative z-10 inline-flex items-center gap-1.5">
+                        <span>Season {season.season_number}</span>
+                        {isThisLoading && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {showNavigation && (
+                <button
+                  type="button"
+                  onClick={() => scrollSeasons("right")}
+                  className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0 ml-1 transition-colors"
+                  aria-label="Scroll seasons right"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
             </div>
-            <ChevronDown
-              className={`w-4 h-4 text-neutral-300 transition-transform duration-200 ${
-                isSeasonDropdownOpen ? "rotate-180" : ""
-              }`}
-            />
-          </button>
+          </div>
+        </div>
 
-          {isSeasonDropdownOpen && (
-            <div className="liquid-glass liquid-glass-strong absolute z-40 w-full mt-2 p-2 rounded-[20px] max-h-[60vh] overflow-y-auto space-y-1">
-              {seasons.map((season) => {
-                const active = selectedSeason === season.season_number;
-                const isSeasonLoading = loadingSeasons.includes(
-                  season.season_number
-                );
-                return (
-                  <button
-                    key={season.season_number}
-                    onClick={() => {
-                      setSelectedSeason(season.season_number);
-                      setIsSeasonDropdownOpen(false);
-                    }}
-                    disabled={isSeasonLoading}
-                    className={`w-full flex items-center justify-between px-4 py-2.5 rounded-[14px] text-sm transition-colors ${
-                      active
-                        ? "bg-white text-neutral-950 font-semibold"
-                        : "text-neutral-200 hover:bg-white/10"
-                    }`}
-                  >
-                    <span>Season {season.season_number}</span>
-                    {isSeasonLoading && (
-                      <Loader2 className="w-4 h-4 animate-spin text-neutral-400" />
-                    )}
-                  </button>
-                );
-              })}
+        {/* Season Overview Strip */}
+        {activeSeasonMeta &&
+          (activeSeasonMeta.overview || activeSeasonMeta.air_date) && (
+            <div className="glass-chip flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-[18px]">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold text-white">
+                  <span>
+                    {activeSeasonMeta.name || `Season ${selectedSeason}`}
+                  </span>
+                  {activeSeasonMeta.air_date && (
+                    <span className="text-xs font-normal text-neutral-400">
+                      ({new Date(activeSeasonMeta.air_date).getFullYear()})
+                    </span>
+                  )}
+                  {activeSeasonMeta.episode_count > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[11px] font-medium text-neutral-300">
+                      {activeSeasonMeta.episode_count} Episodes
+                    </span>
+                  )}
+                </div>
+                {activeSeasonMeta.overview && (
+                  <p className="text-xs text-neutral-400 line-clamp-2 leading-relaxed">
+                    {activeSeasonMeta.overview}
+                  </p>
+                )}
+              </div>
             </div>
           )}
-        </div>
 
-        {/* Desktop Frosted Season Tabs */}
-        <div className="hidden md:block">
-          <div className="glass-chip relative flex items-center rounded-[20px] p-1.5">
-            {showNavigation && (
-              <button
-                onClick={() => scrollSeasons("left")}
-                className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0 mr-1 transition-colors"
-                aria-label="Scroll seasons left"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-            )}
-
-            <div
-              ref={seasonListRef}
-              className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-none scroll-smooth flex-1"
+        {/* Episodes List with Smooth Season Switch */}
+        <AnimatePresence mode="wait" initial={false}>
+          {isSwitchingSeason ? (
+            <motion.div
+              key={`season-loading-${selectedSeason}`}
+              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduceMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
             >
-              {seasons.map((season) => {
-                const active = selectedSeason === season.season_number;
-                const isSeasonLoading = loadingSeasons.includes(
-                  season.season_number
-                );
-                return (
-                  <button
-                    key={season.season_number}
-                    onClick={() => setSelectedSeason(season.season_number)}
-                    disabled={isSeasonLoading}
-                    className={`relative flex-shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs sm:text-sm font-medium transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
-                      active
-                        ? "text-white font-semibold"
-                        : "text-neutral-400 hover:text-neutral-200"
-                    } ${isSeasonLoading ? "opacity-60" : ""}`}
-                  >
-                    {active && (
-                      <motion.span
-                        layoutId="tv-season-tab-lens"
-                        transition={{
-                          type: "spring",
-                          stiffness: 500,
-                          damping: 36,
-                          mass: 0.75,
-                        }}
-                        className={LIQUID_LENS_CLASS}
-                      />
-                    )}
-                    <span className="relative z-10 inline-flex items-center gap-2">
-                      {isSeasonLoading ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Loading...</span>
-                        </>
-                      ) : (
-                        <span>Season {season.season_number}</span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {showNavigation && (
-              <button
-                onClick={() => scrollSeasons("right")}
-                className="flex items-center justify-center w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white shrink-0 ml-1 transition-colors"
-                aria-label="Scroll seasons right"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
+              <LoadingIndicator
+                variant="tv"
+                statusText={`Loading Season ${selectedSeason} episodes`}
+                subText="Fetching episode metadata and release mirrors in parallel..."
+                rows={Math.min(
+                  itemsPerPage || 5,
+                  activeSeasonMeta?.episode_count || 5
+                )}
+              />
+            </motion.div>
+          ) : selectedSeason && episodes.length > 0 ? (
+            <motion.div
+              key={`season-ready-${selectedSeason}`}
+              initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduceMotion ? undefined : { opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: [0.32, 0.72, 0, 1] }}
+            >
+              <EpisodeList
+                episodes={episodes}
+                selectedSeason={selectedSeason}
+                onWatch={handleWatchEpisode}
+                torrents={currentTorrents}
+                selectedQuality={selectedQuality}
+                setSelectedQuality={setSelectedQuality}
+                currentPage={currentPage}
+                setCurrentPage={setCurrentPage}
+                itemsPerPage={itemsPerPage}
+                imdbId={content?.imdb_id}
+                tmdbId={content?.id?.toString()}
+                isFetchingTorrents={isFetchingTorrents}
+              />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
-
-      {/* Season Overview Strip */}
-      {activeSeasonMeta && (activeSeasonMeta.overview || activeSeasonMeta.air_date) && (
-        <div className="glass-chip flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-[18px]">
-          <div className="space-y-0.5 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-semibold text-white">
-              <span>{activeSeasonMeta.name || `Season ${selectedSeason}`}</span>
-              {activeSeasonMeta.air_date && (
-                <span className="text-xs font-normal text-neutral-400">
-                  ({new Date(activeSeasonMeta.air_date).getFullYear()})
-                </span>
-              )}
-              {activeSeasonMeta.episode_count > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-[11px] font-medium text-neutral-300">
-                  {activeSeasonMeta.episode_count} Episodes
-                </span>
-              )}
-            </div>
-            {activeSeasonMeta.overview && (
-              <p className="text-xs text-neutral-400 line-clamp-2 leading-relaxed">
-                {activeSeasonMeta.overview}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Episodes List */}
-      {selectedSeason && episodes.length > 0 && (
-        <EpisodeList
-          episodes={episodes}
-          selectedSeason={selectedSeason}
-          onWatch={handleWatchEpisode}
-          torrents={currentTorrents}
-          selectedQuality={selectedQuality}
-          setSelectedQuality={setSelectedQuality}
-          currentPage={currentPage}
-          setCurrentPage={setCurrentPage}
-          itemsPerPage={itemsPerPage}
-          imdbId={content?.imdb_id}
-          tmdbId={content?.id?.toString()}
-          loadingTorrents={loadingTorrents}
-        />
-      )}
-    </div>
-  );
-};
+    );
+  }
+);
 
 export default TVProcess;
