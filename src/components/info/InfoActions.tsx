@@ -10,10 +10,12 @@ import {
 } from "react-icons/fa";
 import { Clapperboard, Share2, Star } from "lucide-react";
 import { Movie } from "../../types/movie";
+import { OpenModalOptions } from "../../context/VideoModalContext";
+import { preconnectOrigin } from "../../utils/streamPreconnect";
 
 interface InfoActionsProps {
   trailer: string | null;
-  openModal: (url: string) => void;
+  openModal: (url: string, options?: OpenModalOptions) => void;
   content: Movie;
   handleWatch: () => void;
   handlePlayClick?: (source?: string) => void;
@@ -90,6 +92,14 @@ const InfoActions: React.FC<InfoActionsProps> = ({
           <span className="shine-bar" />
           <button
             onClick={handleWatch}
+            onMouseEnter={() => {
+              preconnectOrigin("https://vidsrc.to");
+              preconnectOrigin("https://vidsrc.cc");
+            }}
+            onFocus={() => {
+              preconnectOrigin("https://vidsrc.to");
+              preconnectOrigin("https://vidsrc.cc");
+            }}
             className="flex h-full items-center gap-2 pl-5 pr-4 sm:pl-6 sm:pr-4 text-neutral-950 font-semibold transition-opacity hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded-l-full"
           >
             <Clapperboard className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
@@ -149,7 +159,21 @@ const InfoActions: React.FC<InfoActionsProps> = ({
       {/* Trailer Button */}
       {trailer && (
         <button
-          onClick={() => openModal(`https://www.youtube.com/embed/${trailer}`)}
+          type="button"
+          onMouseEnter={() => {
+            preconnectOrigin("https://www.youtube-nocookie.com");
+            preconnectOrigin("https://i.ytimg.com");
+          }}
+          onFocus={() => {
+            preconnectOrigin("https://www.youtube-nocookie.com");
+            preconnectOrigin("https://i.ytimg.com");
+          }}
+          onClick={() =>
+            openModal(`https://www.youtube-nocookie.com/embed/${trailer}`, {
+              title: `${content.title || content.name || "Official"} · Trailer`,
+              kind: "trailer",
+            })
+          }
           className="btn-glass liquid-refract shine group h-11 px-4 sm:px-6"
         >
           <span className="shine-bar" />

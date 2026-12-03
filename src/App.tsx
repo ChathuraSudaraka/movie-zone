@@ -6,7 +6,7 @@ import { HelmetProvider } from "react-helmet-async";
 import Header from "./components/Header";
 import Home from "./pages/Home";
 import VideoModal from "./components/common/VideoModal";
-import { VideoModalProvider, useVideoModal } from "./context/VideoModalContext";
+import { VideoModalProvider } from "./context/VideoModalContext";
 import { AuthProvider } from "./context/AuthContext";
 import { Toaster, type DefaultToastOptions } from "react-hot-toast";
 
@@ -52,14 +52,13 @@ const TOAST_OPTIONS: DefaultToastOptions = {
 };
 
 function AppContent() {
-  const { isOpen, embedUrl, closeModal } = useVideoModal();
   const location = useLocation();
 
   return (
     <div className="relative min-h-screen">
       <LiquidBackground />
       <Header />
-      <VideoModal isOpen={isOpen} onClose={closeModal} embedUrl={embedUrl} />
+      <VideoModal />
       <motion.main
         key={location.pathname}
         initial={{ opacity: 0 }}

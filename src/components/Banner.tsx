@@ -7,6 +7,7 @@ import { FaPlay, FaStar } from "react-icons/fa";
 import { IoMdInformationCircleOutline } from "react-icons/io";
 import { useNavigate } from "react-router-dom";
 import { useVideoModal } from "../context/VideoModalContext";
+import { preconnectOrigin } from "../utils/streamPreconnect";
 
 interface Props {
   fetchUrl: string;
@@ -106,7 +107,8 @@ function Banner({ fetchUrl }: Props) {
   const openModal = () => {
     if (trailerUrl) {
       openVideoModal(trailerUrl, {
-        title: `${movie?.title || movie?.name || "Trailer"} · Trailer`,
+        title: `${movie?.title || movie?.name || "Featured"} · Trailer`,
+        kind: "trailer",
       });
     } else {
       handleMore();
@@ -258,6 +260,19 @@ function Banner({ fetchUrl }: Props) {
           className="flex gap-3 md:gap-4 pt-1"
         >
           <button
+            type="button"
+            onMouseEnter={() => {
+              if (trailerUrl) {
+                preconnectOrigin("https://www.youtube-nocookie.com");
+                preconnectOrigin("https://i.ytimg.com");
+              }
+            }}
+            onFocus={() => {
+              if (trailerUrl) {
+                preconnectOrigin("https://www.youtube-nocookie.com");
+                preconnectOrigin("https://i.ytimg.com");
+              }
+            }}
             onClick={openModal}
             className="btn-primary shine group h-11 w-11 sm:h-auto sm:w-auto sm:px-7 sm:py-3.5"
           >

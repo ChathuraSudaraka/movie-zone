@@ -7,11 +7,12 @@ import { NavigateFunction } from "react-router-dom";
 import { addToList, removeFromList } from "../../utils/localList";
 import InfoActions from "./InfoActions";
 import { backdropSrcSet, tmdbImage } from "../../utils/requests";
+import { OpenModalOptions } from "../../context/VideoModalContext";
 
 interface InfoHeroProps {
   content: Movie;
   trailer: string | null;
-  openModal: (url: string) => void;
+  openModal: (url: string, options?: OpenModalOptions) => void;
   handleWatch: () => void;
   handlePlayClick?: (source?: string) => void;
   isInMyList: boolean;

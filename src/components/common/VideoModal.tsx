@@ -8,14 +8,20 @@ import {
   GripHorizontal,
   RotateCw,
   Server,
+  Film,
+  ArrowRight,
 } from "lucide-react";
-import { useVideoModal } from "../../context/VideoModalContext";
-
-interface VideoModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  embedUrl: string;
-}
+import {
+  useVideoModalActions,
+  useVideoModalState,
+} from "../../context/VideoModalContext";
+import { LIQUID_LENS_CLASS } from "./LiquidGlassControls";
+import {
+  extractYouTubeId,
+  getYouTubePosterUrl,
+  preconnectOrigin,
+} from "../../utils/streamPreconnect";
+import { isLowRamOrReducedMotion } from "../../utils/downloadCache";
 
 interface DragPosition {
   right: number;
@@ -25,16 +31,19 @@ interface DragPosition {
 const EDGE_PADDING = 24;
 const PIP_WIDTH = 336;
 const PIP_HEIGHT = 224;
+const IFRAME_MOUNT_DELAY_MS = 110;
+const SLOW_STREAM_HINT_MS = 5500;
 
-const VideoModal: React.FC<VideoModalProps> = ({
-  isOpen,
-  onClose,
-  embedUrl,
-}) => {
-  const { title, sources, activeSourceKey, selectSource } = useVideoModal();
+const VideoModal: React.FC = () => {
+  const { isOpen, embedUrl, title, sources, activeSourceKey, kind } =
+    useVideoModalState();
+  const { selectSource, closeModal } = useVideoModalActions();
+
   const [isMinimized, setIsMinimized] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [iframeMounted, setIframeMounted] = useState(false);
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [isSlowStream, setIsSlowStream] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [position, setPosition] = useState<DragPosition>(() => ({
     right: EDGE_PADDING,
@@ -46,6 +55,7 @@ const VideoModal: React.FC<VideoModalProps> = ({
 
   const modalRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number>(0);
+  const wasOpenRef = useRef(false);
   const dragRef = useRef({
     startX: 0,
     startY: 0,
@@ -55,35 +65,93 @@ const VideoModal: React.FC<VideoModalProps> = ({
     currentBottom: EDGE_PADDING,
   });
 
-  // Extract origin of the current stream URL for <link rel="preconnect">
-  const streamOrigin = useMemo(() => {
-    if (!embedUrl) return null;
-    try {
-      return new URL(embedUrl).origin;
-    } catch {
-      return null;
-    }
-  }, [embedUrl]);
+  const reduceMotion = isLowRamOrReducedMotion();
+  const youtubeId = useMemo(
+    () => (kind === "trailer" ? extractYouTubeId(embedUrl) : null),
+    [kind, embedUrl]
+  );
+  const trailerPosterUrl = useMemo(
+    () => (youtubeId ? getYouTubePosterUrl(youtubeId) : null),
+    [youtubeId]
+  );
 
-  useEffect(() => {
-    setIframeLoaded(false);
-  }, [embedUrl, reloadNonce]);
+  // Determine the next fallback server for slow-stream quick switching
+  const nextSource = useMemo(() => {
+    if (sources.length <= 1) return null;
+    const currentIdx = sources.findIndex(
+      (s) => s.key === activeSourceKey || s.url === embedUrl
+    );
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % sources.length : 1;
+    return sources[nextIdx] || null;
+  }, [sources, activeSourceKey, embedUrl]);
 
+  // Defer iframe mount briefly on fresh modal open so the open animation stays
+  // locked at 60-120fps without third-party embed scripts stalling the first frames.
   useEffect(() => {
     if (!isOpen) {
+      wasOpenRef.current = false;
+      setIframeMounted(false);
+      setIframeLoaded(false);
+      setIsSlowStream(false);
       setIsMinimized(false);
       setIsDragging(false);
+      return;
     }
-  }, [isOpen]);
 
+    const justOpened = !wasOpenRef.current;
+    wasOpenRef.current = true;
+
+    if (!justOpened || reduceMotion) {
+      setIframeMounted(true);
+      return;
+    }
+
+    setIframeMounted(false);
+    const timer = window.setTimeout(() => {
+      setIframeMounted(true);
+    }, IFRAME_MOUNT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, reduceMotion]);
+
+  // Reset load state whenever stream URL or manual reload changes
   useEffect(() => {
-    if (!isOpen || isMinimized) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    if (!isOpen) return;
+    setIframeLoaded(false);
+    setIsSlowStream(false);
+    preconnectOrigin(embedUrl);
+  }, [isOpen, embedUrl, reloadNonce]);
+
+  // Surface quick server-switch hint if an embed takes too long to respond
+  useEffect(() => {
+    if (!isOpen || !iframeMounted || iframeLoaded || sources.length <= 1) {
+      setIsSlowStream(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIsSlowStream(true);
+    }, SLOW_STREAM_HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, iframeMounted, iframeLoaded, sources.length, embedUrl, reloadNonce]);
+
+  // Lock background page scroll cleanly (with scrollbar-width compensation) when expanded
+  useEffect(() => {
+    if (!isOpen || isMinimized || typeof document === "undefined") return;
+
+    const prevOverflow = document.body.style.overflow;
+    const prevPaddingRight = document.body.style.paddingRight;
+    const scrollbarWidth =
+      window.innerWidth - document.documentElement.clientWidth;
+
+    document.body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) {
+      document.body.style.paddingRight = `${scrollbarWidth}px`;
+    }
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.body.style.paddingRight = prevPaddingRight;
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, isMinimized, onClose]);
+  }, [isOpen, isMinimized]);
 
   const getPadding = useCallback(() => {
     return window.innerWidth < 640 ? 12 : EDGE_PADDING;
@@ -101,32 +169,90 @@ const VideoModal: React.FC<VideoModalProps> = ({
     });
   }, [getPadding]);
 
+  const handleReloadStream = useCallback(() => {
+    setIframeLoaded(false);
+    setIsSlowStream(false);
+    setReloadNonce((n) => n + 1);
+  }, []);
+
+  // Keyboard shortcuts: Esc (close), M (minimize/expand), R (reload)
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Escape" && !isMinimized) {
+        closeModal();
+      } else if (
+        (e.key === "m" || e.key === "M") &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        handleMinimize();
+      } else if (
+        (e.key === "r" || e.key === "R") &&
+        !isMinimized &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
+        handleReloadStream();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, isMinimized, closeModal, handleMinimize, handleReloadStream]);
+
+  // Keep PiP within bounds on viewport resize
+  useEffect(() => {
+    if (!isOpen || !isMinimized) return;
+    const clampToViewport = () => {
+      const pad = getPadding();
+      const el = modalRef.current;
+      const w = el?.offsetWidth || PIP_WIDTH;
+      const h = el?.offsetHeight || PIP_HEIGHT;
+      const maxRight = Math.max(pad, window.innerWidth - w - pad);
+      const maxBottom = Math.max(pad, window.innerHeight - h - pad);
+      setPosition((prev) => ({
+        right: Math.min(Math.max(pad, prev.right), maxRight),
+        bottom: Math.min(Math.max(pad, prev.bottom), maxBottom),
+      }));
+    };
+    window.addEventListener("resize", clampToViewport, { passive: true });
+    return () => window.removeEventListener("resize", clampToViewport);
+  }, [isOpen, isMinimized, getPadding]);
+
   const preventScroll = useCallback((e: TouchEvent) => {
     e.preventDefault();
   }, []);
 
-  const beginDrag = useCallback(
-    (clientX: number, clientY: number) => {
-      const rect = modalRef.current?.getBoundingClientRect();
-      if (!rect) return false;
+  const beginDrag = useCallback((clientX: number, clientY: number) => {
+    const rect = modalRef.current?.getBoundingClientRect();
+    if (!rect) return false;
 
-      const startRight = window.innerWidth - rect.right;
-      const startBottom = window.innerHeight - rect.bottom;
+    const startRight = window.innerWidth - rect.right;
+    const startBottom = window.innerHeight - rect.bottom;
 
-      dragRef.current = {
-        startX: clientX,
-        startY: clientY,
-        startRight,
-        startBottom,
-        currentRight: startRight,
-        currentBottom: startBottom,
-      };
+    dragRef.current = {
+      startX: clientX,
+      startY: clientY,
+      startRight,
+      startBottom,
+      currentRight: startRight,
+      currentBottom: startBottom,
+    };
 
-      setIsDragging(true);
-      return true;
-    },
-    []
-  );
+    setIsDragging(true);
+    return true;
+  }, []);
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -258,177 +384,192 @@ const VideoModal: React.FC<VideoModalProps> = ({
   ]);
 
   const openNewTab = useCallback(() => {
+    if (!embedUrl) return;
     window.open(embedUrl, "_blank", "noopener,noreferrer");
-    onClose();
-  }, [embedUrl, onClose]);
+    closeModal();
+  }, [embedUrl, closeModal]);
 
-  const handleReloadStream = useCallback(() => {
-    setIframeLoaded(false);
-    setReloadNonce((n) => n + 1);
-  }, []);
+  const isTrailer = kind === "trailer";
 
   return (
-    <>
-      {isOpen && streamOrigin && (
-        <>
-          <link rel="preconnect" href={streamOrigin} crossOrigin="anonymous" />
-          <link rel="dns-prefetch" href={streamOrigin} />
-        </>
+    <AnimatePresence>
+      {/* Theater backdrop when expanded (lightweight blur on desktop, solid smoked scrim on low-RAM/mobile) */}
+      {isOpen && !isMinimized && (
+        <motion.div
+          key="video-modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reduceMotion ? 0.12 : 0.22, ease: [0.32, 0.72, 0, 1] }}
+          onClick={closeModal}
+          className={`fixed inset-0 z-50 will-change-[opacity] ${
+            reduceMotion
+              ? "bg-black/88"
+              : "bg-black/82 lg:backdrop-blur-sm"
+          }`}
+        />
       )}
 
-      <AnimatePresence>
-        {/* Theater backdrop when expanded */}
-        {isOpen && !isMinimized && (
+      {/* Player / Trailer Shell */}
+      {isOpen && (
+        <div
+          key="video-modal-positioner"
+          className={`fixed z-50 pointer-events-none ${
+            isMinimized
+              ? ""
+              : "inset-0 flex items-center justify-center p-2.5 sm:p-6"
+          }`}
+          style={
+            isMinimized
+              ? {
+                  right: `${position.right}px`,
+                  bottom: `${position.bottom}px`,
+                }
+              : undefined
+          }
+        >
           <motion.div
-            key="video-modal-backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            onClick={onClose}
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md"
-          />
-        )}
-
-        {/* Player Shell */}
-        {isOpen && (
-          <div
-            key="video-modal-positioner"
-            className={`fixed z-50 pointer-events-none ${
+            key="video-modal-shell"
+            ref={modalRef}
+            layout={!isDragging && !reduceMotion}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: 10 }}
+            transition={{
+              duration: reduceMotion ? 0.14 : 0.26,
+              ease: [0.32, 0.72, 0, 1],
+              layout: {
+                type: "spring",
+                stiffness: 420,
+                damping: 36,
+                mass: 0.85,
+              },
+            }}
+            className={`pointer-events-auto will-change-transform ${
               isMinimized
-                ? ""
-                : "inset-0 flex items-center justify-center p-2.5 sm:p-6"
+                ? "w-[310px] sm:w-[344px]"
+                : "w-full max-w-[min(64rem,calc((100dvh-6rem)*16/9))]"
             }`}
-            style={
-              isMinimized
-                ? {
-                    right: `${position.right}px`,
-                    bottom: `${position.bottom}px`,
-                  }
-                : undefined
-            }
+            style={{
+              touchAction: isMinimized ? "none" : undefined,
+            }}
           >
-            <motion.div
-              key="video-modal-shell"
-              ref={modalRef}
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-              className={`pointer-events-auto ${
+            {/* Dark Liquid Glass Frame (avoids nested backdrop-filter over 60fps video iframe) */}
+            <div
+              className={`flex flex-col overflow-hidden bg-[#121217]/96 border border-white/15 ${
                 isMinimized
-                  ? "w-[310px] sm:w-[344px]"
-                  : "w-full max-w-[min(64rem,calc((100dvh-6rem)*16/9))]"
+                  ? "rounded-[22px] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_24px_60px_-12px_rgba(0,0,0,0.92)]"
+                  : "rounded-[26px] p-2 sm:p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_28px_80px_-14px_rgba(0,0,0,0.95)]"
               }`}
-              style={{
-                touchAction: isMinimized ? "none" : undefined,
-              }}
             >
-              {/* Dark Liquid Glass Frame (avoids nested backdrop-filter over 60fps video iframe) */}
+              {/* Top Frosted Control Strip */}
               <div
-                className={`flex flex-col overflow-hidden bg-[#141419]/95 border border-white/15 ${
-                  isMinimized
-                    ? "rounded-[22px] p-1.5 shadow-[inset_0_0_2px_1px_rgba(255,255,255,0.25),inset_0_0_10px_4px_rgba(255,255,255,0.10),0_24px_60px_-12px_rgba(0,0,0,0.92)]"
-                    : "rounded-[26px] p-2 sm:p-2.5 shadow-[inset_0_0_2px_1px_rgba(255,255,255,0.25),inset_0_0_10px_4px_rgba(255,255,255,0.10),0_28px_80px_-14px_rgba(0,0,0,0.95)]"
+                onMouseDown={handleMouseDown}
+                onTouchStart={handleTouchStart}
+                className={`flex items-center justify-between gap-2 px-2.5 pb-2 pt-1 select-none ${
+                  isMinimized ? "cursor-grab active:cursor-grabbing" : ""
                 }`}
               >
-                {/* Top Frosted Control Strip */}
-                <div
-                  onMouseDown={handleMouseDown}
-                  onTouchStart={handleTouchStart}
-                  className={`flex items-center justify-between gap-2 px-2.5 pb-2 pt-1 select-none ${
-                    isMinimized ? "cursor-grab active:cursor-grabbing" : ""
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className={`h-2 w-2 rounded-full shrink-0 ${
-                        iframeLoaded
-                          ? "bg-emerald-400"
-                          : "bg-amber-400 animate-pulse"
-                      }`}
-                    />
-                    <span className="text-xs font-medium tracking-wide text-neutral-200 truncate">
-                      {isMinimized
-                        ? title || "Mini Player"
-                        : title
-                        ? `Now Playing · ${title}`
-                        : "Now Playing"}
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 transition-colors duration-300 ${
+                      iframeLoaded
+                        ? "bg-emerald-400"
+                        : "bg-amber-400 animate-pulse"
+                    }`}
+                  />
+                  {isTrailer && !isMinimized && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-semibold uppercase tracking-wider text-neutral-200 shrink-0">
+                      <Film className="w-2.5 h-2.5" />
+                      Trailer
                     </span>
-                  </div>
-
-                  {isMinimized && (
-                    <GripHorizontal className="h-4 w-4 text-white/30 shrink-0" />
                   )}
-
-                  <div
-                    className="flex items-center gap-1.5 shrink-0"
-                    onMouseDown={(e) => e.stopPropagation()}
-                    onTouchStart={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={handleReloadStream}
-                      title="Reload stream"
-                      aria-label="Reload stream"
-                      className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
-                    >
-                      <RotateCw
-                        className={`h-3.5 w-3.5 ${
-                          !iframeLoaded ? "animate-spin" : ""
-                        }`}
-                      />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={openNewTab}
-                      title="Open in new tab"
-                      aria-label="Open in new tab"
-                      className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleMinimize}
-                      title={
-                        isMinimized
-                          ? "Expand player"
-                          : "Minimize to mini player"
-                      }
-                      aria-label={
-                        isMinimized ? "Expand player" : "Minimize player"
-                      }
-                      className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
-                    >
-                      {isMinimized ? (
-                        <Maximize2 className="h-3.5 w-3.5" />
-                      ) : (
-                        <Minimize2 className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      title="Close player"
-                      aria-label="Close player"
-                      className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <span className="text-xs sm:text-[13px] font-medium tracking-wide text-neutral-100 truncate">
+                    {isMinimized
+                      ? title || (isTrailer ? "Trailer" : "Mini Player")
+                      : title
+                      ? isTrailer
+                        ? title
+                        : `Now Playing · ${title}`
+                      : isTrailer
+                      ? "Official Trailer"
+                      : "Now Playing"}
+                  </span>
                 </div>
 
-                {/* Built-in Fast Server Switcher Bar (when streaming a movie/show) */}
-                {!isMinimized && sources.length > 1 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar px-2 pb-2">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-400 pr-1 shrink-0">
-                      <Server className="w-3 h-3" />
-                      <span>Server:</span>
-                    </span>
+                {isMinimized && (
+                  <GripHorizontal className="h-4 w-4 text-white/30 shrink-0" />
+                )}
+
+                <div
+                  className="flex items-center gap-1.5 shrink-0"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={handleReloadStream}
+                    title="Reload player (R)"
+                    aria-label="Reload player"
+                    className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
+                  >
+                    <RotateCw
+                      className={`h-3.5 w-3.5 ${
+                        !iframeLoaded ? "animate-spin" : ""
+                      }`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openNewTab}
+                    title="Open in new tab"
+                    aria-label="Open in new tab"
+                    className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleMinimize}
+                    title={
+                      isMinimized
+                        ? "Expand player (M)"
+                        : "Minimize to mini player (M)"
+                    }
+                    aria-label={
+                      isMinimized ? "Expand player" : "Minimize player"
+                    }
+                    className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/15 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
+                  >
+                    {isMinimized ? (
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Minimize2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={closeModal}
+                    title="Close player (Esc)"
+                    aria-label="Close player"
+                    className="glass-chip flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-neutral-300 hover:text-white hover:bg-white/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/35"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Built-in Fast Liquid Glass Server Switcher Bar (when streaming a movie/episode) */}
+              {!isMinimized && !isTrailer && sources.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar px-2 pb-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-400 pr-1 shrink-0">
+                    <Server className="w-3 h-3" />
+                    <span>Server</span>
+                  </span>
+                  <div className="inline-flex items-center gap-1 p-0.5 rounded-full bg-white/[0.04] border border-white/10">
                     {sources.map((src) => {
                       const active =
                         src.key === activeSourceKey || src.url === embedUrl;
@@ -437,40 +578,109 @@ const VideoModal: React.FC<VideoModalProps> = ({
                           key={src.key}
                           type="button"
                           onClick={() => selectSource(src)}
-                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] sm:text-xs font-medium transition-all border focus:outline-none ${
+                          onMouseEnter={() => preconnectOrigin(src.url)}
+                          onFocus={() => preconnectOrigin(src.url)}
+                          className={`relative shrink-0 rounded-full px-3 py-1 text-[11px] sm:text-xs font-medium transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
                             active
-                              ? "bg-white/[0.18] text-white border-white/35 shadow-[inset_0_1px_0_rgba(255,255,255,0.45)]"
-                              : "bg-black/40 text-neutral-400 border-white/10 hover:text-white hover:bg-white/[0.08]"
+                              ? "text-white font-semibold"
+                              : "text-neutral-400 hover:text-neutral-200"
                           }`}
                         >
-                          {src.name}
+                          {active && (
+                            <motion.span
+                              layoutId="player-server-lens"
+                              transition={{
+                                type: "spring",
+                                stiffness: 520,
+                                damping: 38,
+                                mass: 0.72,
+                              }}
+                              className={LIQUID_LENS_CLASS}
+                            />
+                          )}
+                          <span className="relative z-10">{src.name}</span>
                         </button>
                       );
                     })}
                   </div>
-                )}
+                </div>
+              )}
 
-                {/* Video Frame */}
-                <div
-                  className={`relative w-full aspect-video overflow-hidden bg-ink-950 ring-1 ring-white/10 ${
-                    isMinimized ? "rounded-[16px]" : "rounded-[18px]"
-                  }`}
-                >
+              {/* Video Frame */}
+              <div
+                className={`relative w-full aspect-video overflow-hidden bg-ink-950 ring-1 ring-white/10 ${
+                  isMinimized ? "rounded-[16px]" : "rounded-[18px]"
+                }`}
+              >
+                {/* Cinematic Loading Overlay (with instant YouTube poster preview for trailers) */}
+                <AnimatePresence>
                   {!iframeLoaded && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-ink-950">
-                      <div className="h-8 w-8 rounded-full border-2 border-white/15 border-t-white/85 animate-spin" />
-                      {!isMinimized && (
-                        <span className="text-xs text-neutral-400">
-                          Connecting to stream… If slow, switch server above
-                        </span>
+                    <motion.div
+                      key="video-loading-stage"
+                      initial={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+                      className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-ink-950 overflow-hidden"
+                    >
+                      {trailerPosterUrl ? (
+                        <>
+                          <img
+                            src={trailerPosterUrl}
+                            alt=""
+                            aria-hidden="true"
+                            decoding="async"
+                            className="absolute inset-0 h-full w-full object-cover scale-105 opacity-35 blur-md"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-ink-950/90 via-ink-950/55 to-ink-950/70" />
+                        </>
+                      ) : (
+                        <div className="absolute inset-0 skeleton-shimmer opacity-45" />
                       )}
-                    </div>
+
+                      <div className="relative z-10 flex flex-col items-center gap-3 px-4 text-center">
+                        <div className="flex items-center justify-center w-11 h-11 rounded-full bg-white/[0.08] border border-white/15 shadow-lg">
+                          <div className="h-5 w-5 rounded-full border-2 border-white/20 border-t-white animate-spin" />
+                        </div>
+
+                        {!isMinimized && (
+                          <div className="space-y-1">
+                            <p className="text-xs sm:text-sm font-medium text-white">
+                              {isTrailer
+                                ? "Preparing trailer playback..."
+                                : "Connecting to stream server..."}
+                            </p>
+                            <p className="text-[11px] sm:text-xs text-neutral-400">
+                              {isTrailer
+                                ? "Loading HD player from YouTube"
+                                : "If playback stalls, switch server above"}
+                            </p>
+                          </div>
+                        )}
+
+                        {!isMinimized && isSlowStream && nextSource && (
+                          <motion.button
+                            type="button"
+                            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            onClick={() => selectSource(nextSource)}
+                            className="btn-glass px-3.5 py-1.5 text-xs text-white mt-1"
+                          >
+                            <span>Try {nextSource.name}</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </motion.button>
+                        )}
+                      </div>
+                    </motion.div>
                   )}
+                </AnimatePresence>
+
+                {/* Deferred Iframe Mount for zero open-animation jank */}
+                {iframeMounted && embedUrl && (
                   <iframe
                     key={`${embedUrl}-${reloadNonce}`}
                     src={embedUrl}
-                    title="Video Player"
-                    className={`h-full w-full transition-opacity duration-200 ${
+                    title={title || (isTrailer ? "Trailer Player" : "Video Player")}
+                    className={`h-full w-full transition-opacity duration-300 ease-ios ${
                       iframeLoaded ? "opacity-100" : "opacity-0"
                     }`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
@@ -478,15 +688,16 @@ const VideoModal: React.FC<VideoModalProps> = ({
                     referrerPolicy="origin"
                     onLoad={() => setIframeLoaded(true)}
                   />
-                  {/* Prevent iframe from stealing pointer events while dragging PiP */}
-                  {isDragging && <div className="absolute inset-0 z-10" />}
-                </div>
+                )}
+
+                {/* Prevent iframe from stealing pointer events while dragging PiP */}
+                {isDragging && <div className="absolute inset-0 z-20" />}
               </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </>
+            </div>
+          </motion.div>
+        </div>
+      )}
+    </AnimatePresence>
   );
 };
 

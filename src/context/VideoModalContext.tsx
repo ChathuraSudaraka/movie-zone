@@ -1,4 +1,16 @@
-import { createContext, useContext, useState, useCallback, useMemo, ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useMemo,
+  ReactNode,
+} from "react";
+import {
+  buildYouTubeTrailerUrl,
+  extractYouTubeId,
+  preconnectOrigin,
+} from "../utils/streamPreconnect";
 
 export interface VideoSourceOption {
   key: string;
@@ -10,72 +22,129 @@ export interface OpenModalOptions {
   title?: string;
   sources?: VideoSourceOption[];
   activeSourceKey?: string;
+  kind?: "stream" | "trailer";
 }
 
-interface VideoModalContextType {
+interface VideoModalState {
   isOpen: boolean;
   embedUrl: string;
   title: string;
   sources: VideoSourceOption[];
   activeSourceKey: string;
+  kind: "stream" | "trailer";
+}
+
+interface VideoModalActions {
   openModal: (url: string, options?: OpenModalOptions) => void;
   selectSource: (source: VideoSourceOption) => void;
   closeModal: () => void;
 }
 
-const VideoModalContext = createContext<VideoModalContextType | undefined>(
+const VideoModalStateContext = createContext<VideoModalState | undefined>(
+  undefined
+);
+const VideoModalActionsContext = createContext<VideoModalActions | undefined>(
   undefined
 );
 
 export function VideoModalProvider({ children }: { children: ReactNode }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const [embedUrl, setEmbedUrl] = useState("");
-  const [title, setTitle] = useState("");
-  const [sources, setSources] = useState<VideoSourceOption[]>([]);
-  const [activeSourceKey, setActiveSourceKey] = useState("");
+  const [state, setState] = useState<VideoModalState>({
+    isOpen: false,
+    embedUrl: "",
+    title: "",
+    sources: [],
+    activeSourceKey: "",
+    kind: "stream",
+  });
 
   const openModal = useCallback((url: string, options?: OpenModalOptions) => {
-    setEmbedUrl(url);
-    setTitle(options?.title || "");
-    setSources(options?.sources || []);
-    setActiveSourceKey(options?.activeSourceKey || "");
-    setIsOpen(true);
+    const ytId = extractYouTubeId(url);
+    const resolvedKind: "stream" | "trailer" =
+      options?.kind ?? (ytId ? "trailer" : "stream");
+    const resolvedUrl =
+      resolvedKind === "trailer" && ytId ? buildYouTubeTrailerUrl(ytId) : url;
+
+    // Warm the target embed origin immediately before iframe mounts
+    preconnectOrigin(resolvedUrl);
+    if (ytId) {
+      preconnectOrigin("https://i.ytimg.com");
+      preconnectOrigin("https://www.google.com");
+    }
+
+    setState({
+      isOpen: true,
+      embedUrl: resolvedUrl,
+      title: options?.title || (resolvedKind === "trailer" ? "Official Trailer" : ""),
+      sources: options?.sources || [],
+      activeSourceKey: options?.activeSourceKey || "",
+      kind: resolvedKind,
+    });
   }, []);
 
   const selectSource = useCallback((source: VideoSourceOption) => {
-    setEmbedUrl(source.url);
-    setActiveSourceKey(source.key);
+    preconnectOrigin(source.url);
+    setState((prev) => ({
+      ...prev,
+      embedUrl: source.url,
+      activeSourceKey: source.key,
+    }));
   }, []);
 
   const closeModal = useCallback(() => {
-    setIsOpen(false);
+    setState((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
   }, []);
 
-  const value = useMemo(
+  // Stable actions object — consumers that only call openModal NEVER re-render
+  // when the modal opens, switches server, minimizes, or closes.
+  const actions = useMemo<VideoModalActions>(
     () => ({
-      isOpen,
-      embedUrl,
-      title,
-      sources,
-      activeSourceKey,
       openModal,
       selectSource,
       closeModal,
     }),
-    [isOpen, embedUrl, title, sources, activeSourceKey, openModal, selectSource, closeModal]
+    [openModal, selectSource, closeModal]
   );
 
   return (
-    <VideoModalContext.Provider value={value}>
-      {children}
-    </VideoModalContext.Provider>
+    <VideoModalActionsContext.Provider value={actions}>
+      <VideoModalStateContext.Provider value={state}>
+        {children}
+      </VideoModalStateContext.Provider>
+    </VideoModalActionsContext.Provider>
   );
 }
 
-export function useVideoModal() {
-  const context = useContext(VideoModalContext);
+/**
+ * Subscribe ONLY to modal actions (openModal, selectSource, closeModal).
+ * Causes zero re-renders when modal open/url state changes.
+ */
+export function useVideoModalActions(): VideoModalActions {
+  const context = useContext(VideoModalActionsContext);
   if (context === undefined) {
-    throw new Error("useVideoModal must be used within a VideoModalProvider");
+    throw new Error(
+      "useVideoModalActions must be used within a VideoModalProvider"
+    );
   }
   return context;
+}
+
+/**
+ * Subscribe to full modal state — intended for VideoModal itself.
+ */
+export function useVideoModalState(): VideoModalState {
+  const context = useContext(VideoModalStateContext);
+  if (context === undefined) {
+    throw new Error(
+      "useVideoModalState must be used within a VideoModalProvider"
+    );
+  }
+  return context;
+}
+
+/**
+ * Convenience hook for components that only trigger openModal/closeModal
+ * without needing reactive modal state (prevents wasted re-renders).
+ */
+export function useVideoModal() {
+  return useVideoModalActions();
 }

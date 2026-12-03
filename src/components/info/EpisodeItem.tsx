@@ -15,12 +15,16 @@ import {
 } from "lucide-react";
 import { TMDBEpisode } from "@/types/movie";
 import { TorrentInfo } from "@/types/torrent";
-import { useVideoModal } from "@/context/VideoModalContext";
+import {
+  useVideoModal,
+  VideoSourceOption,
+} from "@/context/VideoModalContext";
 import {
   formatTorrentQuality,
   getTorrentHealth,
 } from "@/utils/torrentUtils";
 import { isLowRamOrReducedMotion } from "../../utils/downloadCache";
+import { preconnectOrigin } from "../../utils/streamPreconnect";
 import toast from "react-hot-toast";
 
 interface EpisodeItemProps {
@@ -83,51 +87,72 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [showSourceDropdown]);
 
-  const getVideoEmbedUrl = (source = "primary") => {
+  const getEpisodeSources = (): VideoSourceOption[] => {
     if (!tmdbId || !episode?.season_number || !episode?.episode_number)
-      return "";
+      return [];
+    const s = episode.season_number;
+    const e = episode.episode_number;
+    return [
+      {
+        key: "primary",
+        name: "VidSrc.to",
+        url: imdbId
+          ? `https://vidsrc.to/embed/tv/${imdbId}/${s}/${e}`
+          : `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${s}/${e}`,
+      },
+      {
+        key: "secondary",
+        name: "VidSrc.cc",
+        url: `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${s}/${e}`,
+      },
+      {
+        key: "fifth",
+        name: "VidLink.pro",
+        url: `https://vidlink.pro/tv/${tmdbId}/${s}/${e}`,
+      },
+      {
+        key: "tertiary",
+        name: "EmbedSu",
+        url: `https://embedsu.org/embed/tv/${tmdbId}/${s}/${e}`,
+      },
+      {
+        key: "quaternary",
+        name: "MovieLair",
+        url: `https://movielair.cc/watch-tv/${tmdbId}?season=${s}&episode=${e}`,
+      },
+      {
+        key: "fallback",
+        name: "SmashyStream",
+        url: `https://player.smashy.stream/tv/${tmdbId}/${s}/${e}`,
+      },
+    ];
+  };
 
-    const sources = {
-      primary: imdbId
-        ? `https://vidsrc.to/embed/tv/${imdbId}/${episode.season_number}/${episode.episode_number}`
-        : `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${episode.season_number}/${episode.episode_number}`,
-      secondary: `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${episode.season_number}/${episode.episode_number}`,
-      tertiary: `https://embedsu.org/embed/tv/${tmdbId}/${episode.season_number}/${episode.episode_number}`,
-      quaternary: `https://movielair.cc/watch-tv/${tmdbId}?season=${episode.season_number}&episode=${episode.episode_number}`,
-      fifth: `https://vidlink.pro/tv/${tmdbId}/${episode.season_number}/${episode.episode_number}`,
-      fallback: `https://player.smashy.stream/tv/${tmdbId}/${episode.season_number}/${episode.episode_number}`,
-    };
-
-    return sources[source as keyof typeof sources] || sources.primary;
+  const warmPrimaryStream = () => {
+    preconnectOrigin(imdbId ? "https://vidsrc.to" : "https://vidsrc.cc");
   };
 
   const handlePlayClick = (sourceType: string = "primary") => {
-    const sourceOrder = [
-      "primary",
-      "secondary",
-      "tertiary",
-      "quaternary",
-      "fifth",
-      "fallback",
-    ];
-    const startIndex = Math.max(0, sourceOrder.indexOf(sourceType));
-    const orderedSources = [
-      ...sourceOrder.slice(startIndex),
-      ...sourceOrder.slice(0, startIndex),
-    ];
-
-    for (const source of orderedSources) {
-      const embedUrl = getVideoEmbedUrl(source);
-      if (embedUrl) {
-        openModal(embedUrl);
-        toast.success(`Playing Episode ${episode.episode_number}`);
-        return;
-      }
+    const allSources = getEpisodeSources();
+    if (!allSources.length) {
+      toast.error(
+        `Episode ${episode.episode_number} is currently unavailable from all sources.`
+      );
+      return;
     }
 
-    toast.error(
-      `Episode ${episode.episode_number} is currently unavailable from all sources.`
-    );
+    const chosen =
+      allSources.find((src) => src.key === sourceType) || allSources[0];
+    const sLabel = String(episode.season_number).padStart(2, "0");
+    const eLabel = String(episode.episode_number).padStart(2, "0");
+
+    openModal(chosen.url, {
+      title: `S${sLabel}E${eLabel}${episode.name ? ` · ${episode.name}` : ""}`,
+      sources: allSources,
+      activeSourceKey: chosen.key,
+      kind: "stream",
+    });
+    toast.success(`Playing Episode ${episode.episode_number}`);
   };
 
   const handleCopyMagnet = async (magnet: string, key: string) => {
@@ -247,6 +272,8 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
               <button
                 type="button"
                 onClick={() => handlePlayClick("primary")}
+                onMouseEnter={warmPrimaryStream}
+                onFocus={warmPrimaryStream}
                 className="flex h-full items-center gap-1.5 pl-3.5 pr-3 text-neutral-950 text-xs sm:text-sm font-semibold rounded-l-full hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
               >
                 <Play className="w-3.5 h-3.5 fill-neutral-950" />
