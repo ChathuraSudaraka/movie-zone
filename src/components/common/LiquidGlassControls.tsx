@@ -117,37 +117,144 @@ export const LiquidSlider: React.FC<LiquidSliderProps> = ({
   const percent = max > min ? ((clamped - min) / (max - min)) * 100 : 0;
 
   return (
-    <div className="relative flex items-center h-8 w-full select-none">
-      {/* Frosted Track */}
-      <div className="relative w-full h-2 rounded-full bg-white/10 border border-white/10 overflow-hidden shadow-inner">
+    <div className="w-full px-4">
+      <div className="relative flex items-center h-8 w-full select-none">
+        {/* Frosted Track */}
+        <div className="relative w-full h-2 rounded-full bg-white/10 border border-white/10 overflow-hidden shadow-inner">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-brand-500/80 via-neutral-200/85 to-white"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+
+        {/* Refractive Glass Lens Thumb */}
         <div
-          className="h-full rounded-full bg-gradient-to-r from-brand-500/80 via-neutral-200/85 to-white"
-          style={{ width: `${percent}%` }}
+          aria-hidden="true"
+          className={`liquid-refract pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/45 bg-gradient-to-b from-white/35 via-white/15 to-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_6px_16px_rgba(0,0,0,0.7)] transition-transform duration-200 ease-spring ${
+            isEngaged ? "w-8 h-5 scale-110" : "w-7 h-4"
+          }`}
+          style={{ left: `${percent}%` }}
+        />
+
+        {/* Native Accessible Range Input */}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          value={clamped}
+          aria-label={ariaLabel}
+          onChange={(e) => onChange(e.target.value)}
+          onPointerDown={() => setIsEngaged(true)}
+          onPointerUp={() => setIsEngaged(false)}
+          onPointerCancel={() => setIsEngaged(false)}
+          onBlur={() => setIsEngaged(false)}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
         />
       </div>
-
-      {/* Refractive Glass Lens Thumb */}
-      <div
-        aria-hidden="true"
-        className={`liquid-refract pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/45 bg-gradient-to-b from-white/35 via-white/15 to-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_6px_16px_rgba(0,0,0,0.7)] transition-transform duration-200 ease-spring ${
-          isEngaged ? "w-8 h-5 scale-110" : "w-7 h-4"
-        }`}
-        style={{ left: `${percent}%` }}
-      />
-
-      {/* Native Accessible Range Input */}
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={clamped}
-        aria-label={ariaLabel}
-        onChange={(e) => onChange(e.target.value)}
-        onPointerDown={() => setIsEngaged(true)}
-        onPointerUp={() => setIsEngaged(false)}
-        onBlur={() => setIsEngaged(false)}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-      />
     </div>
+  );
+};
+
+interface LiquidToggleProps {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  ariaLabel?: string;
+  disabled?: boolean;
+}
+
+/**
+ * iOS 26 Liquid Glass toggle switch with a spring-driven refractive glass capsule
+ * that expands into an optically clear lens while pressed or transitioning.
+ */
+export const LiquidToggle: React.FC<LiquidToggleProps> = ({
+  checked,
+  onChange,
+  ariaLabel = "Toggle",
+  disabled = false,
+}) => {
+  const [isPressed, setIsPressed] = useState(false);
+  const [isMorphing, setIsMorphing] = useState(false);
+  const morphTimerRef = React.useRef<number | null>(null);
+  const prevCheckedRef = React.useRef(checked);
+
+  React.useEffect(() => {
+    if (prevCheckedRef.current !== checked) {
+      prevCheckedRef.current = checked;
+      setIsMorphing(true);
+      if (morphTimerRef.current !== null) {
+        window.clearTimeout(morphTimerRef.current);
+      }
+      morphTimerRef.current = window.setTimeout(() => {
+        setIsMorphing(false);
+        morphTimerRef.current = null;
+      }, 210);
+    }
+  }, [checked]);
+
+  React.useEffect(() => {
+    return () => {
+      if (morphTimerRef.current !== null) {
+        window.clearTimeout(morphTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerToggle = () => {
+    if (disabled) return;
+    onChange(!checked);
+  };
+
+  const engaged = isPressed || isMorphing;
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={triggerToggle}
+      onPointerDown={() => setIsPressed(true)}
+      onPointerUp={() => setIsPressed(false)}
+      onPointerLeave={() => setIsPressed(false)}
+      onPointerCancel={() => setIsPressed(false)}
+      className={`relative inline-flex h-8 w-[54px] shrink-0 cursor-pointer items-center rounded-full p-[3px] transition-all duration-300 ease-ios focus:outline-none focus-visible:ring-2 focus-visible:ring-white/45 disabled:opacity-50 disabled:cursor-not-allowed ${
+        checked
+          ? "bg-gradient-to-r from-emerald-500/80 via-emerald-400/85 to-emerald-300/80 border border-emerald-200/45 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_0_20px_-4px_rgba(52,211,153,0.6)]"
+          : "bg-white/[0.08] border border-white/15 shadow-[inset_0_2px_6px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.12)]"
+      }`}
+    >
+      {/* Subtle internal glass sheen across the track */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 rounded-full bg-gradient-to-b from-white/[0.16] via-transparent to-black/20"
+      />
+
+      {/* Spring-animated Liquid Glass Capsule Thumb */}
+      <motion.span
+        aria-hidden="true"
+        animate={{
+          x: checked ? 22 : 0,
+          scaleX: engaged ? 1.26 : 1,
+          scaleY: engaged ? 1.1 : 1,
+        }}
+        transition={{
+          x: { type: "spring", stiffness: 520, damping: 32, mass: 0.72 },
+          scaleX: { type: "spring", stiffness: 580, damping: 28 },
+          scaleY: { type: "spring", stiffness: 580, damping: 28 },
+        }}
+        style={{
+          transformOrigin: checked ? "right center" : "left center",
+        }}
+        className={`relative z-10 block h-6 w-6 rounded-full transition-colors duration-200 ${
+          engaged
+            ? "liquid-refract bg-gradient-to-b from-white/45 via-white/20 to-white/10 border border-white/65 shadow-[inset_0_1px_1px_rgba(255,255,255,0.85),0_6px_18px_rgba(0,0,0,0.45)]"
+            : "bg-gradient-to-b from-white via-neutral-100 to-neutral-200/95 border border-white/75 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.95),0_3px_10px_rgba(0,0,0,0.45)]"
+        }`}
+      >
+        {/* Top curved specular highlight inside the glass bead */}
+        <span className="pointer-events-none absolute inset-x-1 top-[2px] h-2 rounded-full bg-gradient-to-b from-white/85 to-transparent opacity-90" />
+      </motion.span>
+    </button>
   );
 };

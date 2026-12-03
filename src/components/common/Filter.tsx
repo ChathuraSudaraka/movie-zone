@@ -69,7 +69,7 @@ const FilterSection: React.FC<FilterSectionProps> = ({
           isExpanded ? "h-full opacity-100" : "max-h-0 opacity-0"
         }`}
       >
-        <div className="px-3.5 pb-4 pt-1 sm:px-4 overflow-y-auto">{children}</div>
+        <div className="px-3.5 pb-4 pt-1 sm:px-4 overflow-x-hidden">{children}</div>
       </div>
     </div>
   );
@@ -222,7 +222,7 @@ export default function Filter({
       </div>
 
       {/* Scrollable Content with Better Mobile Support */}
-      <div className="flex-1 overflow-y-auto overscroll-contain pb-safe">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-safe">
         <div>
           {/* Genres Section */}
           <FilterSection title="Genres" icon={MdOutlineCategory}>
