@@ -1,7 +1,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Bookmark, CalendarDays, Film, Heart, Home, Tv } from "lucide-react";
+import { Bookmark, CalendarDays, Film, Heart, Home, Radio, Tv } from "lucide-react";
 
 interface DockTab {
   id: string;
@@ -18,6 +18,7 @@ const DOCK_TABS: DockTab[] = [
 ];
 
 const QUICK_ACTIONS = [
+  { label: "Sports Live", icon: Radio, href: "/sports" },
   { label: "Coming Soon", icon: CalendarDays, href: "/upcoming" },
   { label: "Donate", icon: Heart, href: "/donate" },
 ];

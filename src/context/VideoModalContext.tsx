@@ -22,7 +22,7 @@ export interface OpenModalOptions {
   title?: string;
   sources?: VideoSourceOption[];
   activeSourceKey?: string;
-  kind?: "stream" | "trailer";
+  kind?: "stream" | "trailer" | "live";
 }
 
 interface VideoModalState {
@@ -31,7 +31,7 @@ interface VideoModalState {
   title: string;
   sources: VideoSourceOption[];
   activeSourceKey: string;
-  kind: "stream" | "trailer";
+  kind: "stream" | "trailer" | "live";
 }
 
 interface VideoModalActions {
@@ -59,12 +59,12 @@ export function VideoModalProvider({ children }: { children: ReactNode }) {
 
   const openModal = useCallback((url: string, options?: OpenModalOptions) => {
     const ytId = extractYouTubeId(url);
-    const resolvedKind: "stream" | "trailer" =
+    const resolvedKind: "stream" | "trailer" | "live" =
       options?.kind ?? (ytId ? "trailer" : "stream");
     const resolvedUrl =
       resolvedKind === "trailer" && ytId ? buildYouTubeTrailerUrl(ytId) : url;
 
-    // Warm the target embed origin immediately before iframe mounts
+    // Warm the target embed origin immediately before iframe/video mounts
     preconnectOrigin(resolvedUrl);
     if (ytId) {
       preconnectOrigin("https://i.ytimg.com");
@@ -74,7 +74,13 @@ export function VideoModalProvider({ children }: { children: ReactNode }) {
     setState({
       isOpen: true,
       embedUrl: resolvedUrl,
-      title: options?.title || (resolvedKind === "trailer" ? "Official Trailer" : ""),
+      title:
+        options?.title ||
+        (resolvedKind === "trailer"
+          ? "Official Trailer"
+          : resolvedKind === "live"
+          ? "Live Broadcast"
+          : ""),
       sources: options?.sources || [],
       activeSourceKey: options?.activeSourceKey || "",
       kind: resolvedKind,

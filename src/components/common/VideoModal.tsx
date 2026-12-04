@@ -10,6 +10,8 @@ import {
   Server,
   Film,
   ArrowRight,
+  Radio,
+  AlertCircle,
 } from "lucide-react";
 import {
   useVideoModalActions,
@@ -44,6 +46,7 @@ const VideoModal: React.FC = () => {
   const [iframeMounted, setIframeMounted] = useState(false);
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [isSlowStream, setIsSlowStream] = useState(false);
+  const [hlsError, setHlsError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [position, setPosition] = useState<DragPosition>(() => ({
     right: EDGE_PADDING,
@@ -54,6 +57,7 @@ const VideoModal: React.FC = () => {
   }));
 
   const modalRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const rafRef = useRef<number>(0);
   const wasOpenRef = useRef(false);
   const dragRef = useRef({
@@ -66,6 +70,10 @@ const VideoModal: React.FC = () => {
   });
 
   const reduceMotion = isLowRamOrReducedMotion();
+  const isHlsStream = useMemo(
+    () => /\.m3u8(\?.*)?$/i.test(embedUrl.trim()),
+    [embedUrl]
+  );
   const youtubeId = useMemo(
     () => (kind === "trailer" ? extractYouTubeId(embedUrl) : null),
     [kind, embedUrl]
@@ -118,8 +126,95 @@ const VideoModal: React.FC = () => {
     if (!isOpen) return;
     setIframeLoaded(false);
     setIsSlowStream(false);
+    setHlsError(null);
     preconnectOrigin(embedUrl);
   }, [isOpen, embedUrl, reloadNonce]);
+
+  // Lazy-load hls.js and attach to <video> only when playing an .m3u8 live stream
+  useEffect(() => {
+    if (!isOpen || !iframeMounted || !isHlsStream || !embedUrl) return;
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+
+    let cancelled = false;
+    let hlsInstance: { destroy: () => void } | null = null;
+    setHlsError(null);
+
+    const markReady = () => {
+      if (!cancelled) {
+        setIframeLoaded(true);
+        videoEl.play().catch(() => {
+          // Autoplay may be blocked if unmuted in some browsers; native controls remain available
+        });
+      }
+    };
+
+    const startHls = async () => {
+      if (videoEl.canPlayType("application/vnd.apple.mpegurl")) {
+        videoEl.src = embedUrl;
+        videoEl.addEventListener("loadedmetadata", markReady, { once: true });
+        videoEl.addEventListener(
+          "error",
+          () => {
+            if (!cancelled) {
+              setHlsError("Stream offline or blocked by broadcaster CORS.");
+              setIframeLoaded(true);
+            }
+          },
+          { once: true }
+        );
+        return;
+      }
+
+      try {
+        const { default: Hls } = await import("hls.js");
+        if (cancelled) return;
+        if (!Hls.isSupported()) {
+          setHlsError("HLS live playback is not supported in this browser.");
+          setIframeLoaded(true);
+          return;
+        }
+
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true,
+          backBufferLength: 30,
+        });
+        hlsInstance = hls;
+        hls.loadSource(embedUrl);
+        hls.attachMedia(videoEl);
+        hls.on(Hls.Events.MANIFEST_PARSED, markReady);
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (!data.fatal || cancelled) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            setHlsError("Channel stream is currently offline or unreachable.");
+            setIframeLoaded(true);
+            hls.destroy();
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            setHlsError("Unable to play this live stream.");
+            setIframeLoaded(true);
+            hls.destroy();
+          }
+        });
+      } catch {
+        if (!cancelled) {
+          setHlsError("Failed to initialize live stream player.");
+          setIframeLoaded(true);
+        }
+      }
+    };
+
+    startHls();
+
+    return () => {
+      cancelled = true;
+      hlsInstance?.destroy();
+      videoEl.removeAttribute("src");
+      videoEl.load();
+    };
+  }, [isOpen, iframeMounted, isHlsStream, embedUrl, reloadNonce]);
 
   // Surface quick server-switch hint if an embed takes too long to respond
   useEffect(() => {
@@ -390,6 +485,7 @@ const VideoModal: React.FC = () => {
   }, [embedUrl, closeModal]);
 
   const isTrailer = kind === "trailer";
+  const isLive = kind === "live";
 
   return (
     <AnimatePresence>
@@ -473,11 +569,21 @@ const VideoModal: React.FC = () => {
                 <div className="flex items-center gap-2 min-w-0">
                   <span
                     className={`h-2 w-2 rounded-full shrink-0 transition-colors duration-300 ${
-                      iframeLoaded
+                      hlsError
+                        ? "bg-rose-400"
+                        : isLive && iframeLoaded
+                        ? "bg-rose-500 animate-pulse"
+                        : iframeLoaded
                         ? "bg-emerald-400"
                         : "bg-amber-400 animate-pulse"
                     }`}
                   />
+                  {isLive && !isMinimized && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/35 text-[10px] font-bold uppercase tracking-wider text-rose-200 shrink-0">
+                      <Radio className="w-2.5 h-2.5" />
+                      Live
+                    </span>
+                  )}
                   {isTrailer && !isMinimized && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-semibold uppercase tracking-wider text-neutral-200 shrink-0">
                       <Film className="w-2.5 h-2.5" />
@@ -486,13 +592,15 @@ const VideoModal: React.FC = () => {
                   )}
                   <span className="text-xs sm:text-[13px] font-medium tracking-wide text-neutral-100 truncate">
                     {isMinimized
-                      ? title || (isTrailer ? "Trailer" : "Mini Player")
+                      ? title || (isTrailer ? "Trailer" : isLive ? "Live TV" : "Mini Player")
                       : title
-                      ? isTrailer
+                      ? isTrailer || isLive
                         ? title
                         : `Now Playing · ${title}`
                       : isTrailer
                       ? "Official Trailer"
+                      : isLive
+                      ? "Live Broadcast"
                       : "Now Playing"}
                   </span>
                 </div>
@@ -647,11 +755,15 @@ const VideoModal: React.FC = () => {
                             <p className="text-xs sm:text-sm font-medium text-white">
                               {isTrailer
                                 ? "Preparing trailer playback..."
+                                : isLive
+                                ? "Tuning into live broadcast..."
                                 : "Connecting to stream server..."}
                             </p>
                             <p className="text-[11px] sm:text-xs text-neutral-400">
                               {isTrailer
                                 ? "Loading HD player from YouTube"
+                                : isLive
+                                ? "Buffering HLS live stream..."
                                 : "If playback stalls, switch server above"}
                             </p>
                           </div>
@@ -674,20 +786,72 @@ const VideoModal: React.FC = () => {
                   )}
                 </AnimatePresence>
 
-                {/* Deferred Iframe Mount for zero open-animation jank */}
-                {iframeMounted && embedUrl && (
-                  <iframe
+                {/* Deferred Stream / HLS Player Mount for zero open-animation jank */}
+                {hlsError ? (
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-ink-950/95 p-6 text-center">
+                    <AlertCircle className="w-8 h-8 text-rose-400" />
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-white">
+                        Stream Unavailable
+                      </p>
+                      <p className="text-xs text-neutral-400 max-w-sm">
+                        {hlsError}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleReloadStream}
+                        className="btn-glass px-4 py-1.5 text-xs"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        Retry
+                      </button>
+                      {nextSource && (
+                        <button
+                          type="button"
+                          onClick={() => selectSource(nextSource)}
+                          className="btn-primary px-4 py-1.5 text-xs"
+                        >
+                          Try {nextSource.name}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : iframeMounted && embedUrl && isHlsStream ? (
+                  <video
                     key={`${embedUrl}-${reloadNonce}`}
-                    src={embedUrl}
-                    title={title || (isTrailer ? "Trailer Player" : "Video Player")}
-                    className={`h-full w-full transition-opacity duration-300 ease-ios ${
+                    ref={videoRef}
+                    controls
+                    autoPlay
+                    playsInline
+                    className={`h-full w-full bg-black object-contain transition-opacity duration-300 ease-ios ${
                       iframeLoaded ? "opacity-100" : "opacity-0"
                     }`}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                    allowFullScreen
-                    referrerPolicy="origin"
-                    onLoad={() => setIframeLoaded(true)}
                   />
+                ) : (
+                  iframeMounted &&
+                  embedUrl && (
+                    <iframe
+                      key={`${embedUrl}-${reloadNonce}`}
+                      src={embedUrl}
+                      title={
+                        title ||
+                        (isTrailer
+                          ? "Trailer Player"
+                          : isLive
+                          ? "Live Broadcast"
+                          : "Video Player")
+                      }
+                      className={`h-full w-full transition-opacity duration-300 ease-ios ${
+                        iframeLoaded ? "opacity-100" : "opacity-0"
+                      }`}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                      allowFullScreen
+                      referrerPolicy="origin"
+                      onLoad={() => setIframeLoaded(true)}
+                    />
+                  )
                 )}
 
                 {/* Prevent iframe from stealing pointer events while dragging PiP */}

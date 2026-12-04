@@ -66,6 +66,7 @@ function Header() {
     // { name: 'New & Popular', href: '/new' },
     { name: "Coming Soon", href: "/upcoming" },
     { name: "My List", href: "/my-list" },
+    { name: "Sports", href: "/sports" },
     // { name: "Blog", href: "/blog" },
     { name: "Donate", href: "/donate" },
   ];

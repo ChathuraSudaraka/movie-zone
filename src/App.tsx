@@ -17,6 +17,7 @@ const MyList = lazy(() => import("./pages/MyList"));
 const Search = lazy(() => import("./pages/Search"));
 const New = lazy(() => import("./pages/New"));
 const Info = lazy(() => import("./pages/Info"));
+const Sports = lazy(() => import("./pages/Sports"));
 const Donate = lazy(() => import("./pages/Donate"));
 const Blog = lazy(() => import("./pages/Blog"));
 const SubtitlePage = lazy(() => import("./pages/Subtitle"));
@@ -89,6 +90,7 @@ function AppContent() {
             <Route path="/search" element={<Search />} />
             <Route path="/new" element={<New />} />
             <Route path="/subtitle" element={<SubtitlePage />} />
+            <Route path="/sports" element={<Sports />} />
             <Route path="/donate" element={<Donate />} />
             <Route path="/blog" element={<Blog />} />
             <Route path="/info/:type/:id" element={<Info />} />
