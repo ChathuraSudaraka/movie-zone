@@ -1,274 +1,311 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
+import toast from "react-hot-toast";
+import axios from "../utils/axios";
+import PersonCard from "../components/PersonCard";
+import RecentSearches from "../components/RecentSearches";
 import Thumbnail from "../components/Thumbnail";
+import { LiquidSegmentedControl } from "../components/common/LiquidGlassControls";
 import { Movie } from "../types/movie";
+import { addRecentSearch } from "../utils/recentSearches";
 
-interface SearchResult extends Movie {
-  media_type: "movie" | "tv" | string;
+type SearchType = "multi" | "movie" | "tv" | "person";
+
+type SearchResult = Movie & {
+  profile_path?: string | null;
+  known_for?: Movie[];
+};
+
+interface ResultData {
+  results: SearchResult[];
+  page: number;
+  totalPages: number;
+  totalResults: number;
 }
 
-const SEARCH_CACHE_LIMIT = 30;
-const searchResultsCache = new Map<
-  string,
-  { results: SearchResult[]; totalResults: number | null }
->();
+const TYPE_OPTIONS: { value: SearchType; label: string }[] = [
+  { value: "multi", label: "All" },
+  { value: "movie", label: "Movies" },
+  { value: "tv", label: "TV Shows" },
+  { value: "person", label: "People" },
+];
 
-function setSearchCacheEntry(
-  key: string,
-  value: { results: SearchResult[]; totalResults: number | null }
-) {
-  if (searchResultsCache.has(key)) {
-    searchResultsCache.delete(key);
-  } else if (searchResultsCache.size >= SEARCH_CACHE_LIMIT) {
-    const oldestKey = searchResultsCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      searchResultsCache.delete(oldestKey);
-    }
-  }
-  searchResultsCache.set(key, value);
-}
+const CURRENT_YEAR = new Date().getFullYear();
+const YEARS = Array.from({ length: CURRENT_YEAR - 1919 }, (_, i) =>
+  String(CURRENT_YEAR + 1 - i)
+);
 
-function isAbortError(error: unknown, signal?: AbortSignal): boolean {
-  return (
-    signal?.aborted === true ||
-    (error instanceof DOMException && error.name === "AbortError")
-  );
+const SELECT_CLASS =
+  "h-10 rounded-full border border-white/10 bg-ink-800 px-3.5 text-xs sm:text-sm text-neutral-200 focus:border-white/30 focus:outline-none";
+
+const CACHE_LIMIT = 30;
+const resultsCache = new Map<string, ResultData>();
+
+async function fetchResults(
+  { query, companyId, type, year }: { query: string; companyId: string; type: SearchType; year: string },
+  page: number,
+  signal?: AbortSignal
+): Promise<ResultData> {
+  const { data } = companyId
+    ? await axios.get("/discover/movie", {
+        params: { with_companies: companyId, sort_by: "popularity.desc", page },
+        signal,
+      })
+    : await axios.get(`/search/${type}`, {
+        params: {
+          query,
+          page,
+          include_adult: false,
+          ...(year && { [type === "tv" ? "first_air_date_year" : "primary_release_year"]: year }),
+        },
+        signal,
+      });
+
+  return {
+    page,
+    totalPages: data.total_pages || 0,
+    totalResults: data.total_results || 0,
+    results: (data.results || [])
+      .filter(
+        (item: SearchResult) =>
+          item.poster_path || item.backdrop_path || item.profile_path
+      )
+      .map((item: SearchResult) => ({
+        ...item,
+        title: item.title || item.name || "Untitled",
+        // Only the "All" search says what each result is
+        media_type: item.media_type || (companyId ? "movie" : type),
+      })),
+  };
 }
 
 function Search() {
-  const [searchParams] = useSearchParams();
-  const query = searchParams.get("q") || "";
-  const companyId = searchParams.get("company");
-  const [results, setResults] = useState<SearchResult[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(1);
-  const [totalResults, setTotalResults] = useState<number | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const isMountedRef = useRef(true);
-  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = (searchParams.get("q") || "").trim();
+  const companyId = searchParams.get("company") || "";
+  const type =
+    TYPE_OPTIONS.find(({ value }) => value === searchParams.get("type"))?.value ??
+    "multi";
+  const isTitleSearch = type === "movie" || type === "tv";
+  const year = isTitleSearch ? searchParams.get("year") || "" : "";
+  const minRating = isTitleSearch ? Number(searchParams.get("rating")) || 0 : 0;
+
+  const cacheKey = [companyId, query, type, year].join("|");
+  const hasSearch = Boolean(query || companyId);
+
+  const [data, setData] = useState<ResultData | undefined>(() =>
+    resultsCache.get(cacheKey)
+  );
+  const [loading, setLoading] = useState(hasSearch && !data);
+  const [failed, setFailed] = useState(false);
+  const [requestedPage, setRequestedPage] = useState(1);
 
   useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      loadMoreAbortRef.current?.abort();
-      loadMoreAbortRef.current = null;
-    };
-  }, []);
+    document.title = `${query ? `Search - ${query}` : "Search"} - MovieZone`;
+    if (query) addRecentSearch(query);
+  }, [query]);
 
   useEffect(() => {
-    document.title = `Search - ${query || companyId || "Company"} - MovieZone`;
-    setPage(1);
-    setLoadingMore(false);
+    setRequestedPage(1);
+    setData(resultsCache.get(cacheKey));
+  }, [cacheKey]);
 
-    if (!query && !companyId) {
-      setTotalResults(null);
-      setResults([]);
+  useEffect(() => {
+    const cached = resultsCache.get(cacheKey);
+    setFailed(false);
+    if (!hasSearch || (cached && cached.page >= requestedPage)) {
       setLoading(false);
       return;
     }
 
-    const cacheKey = companyId ? "company:" + companyId : "q:" + query;
-    const cached = searchResultsCache.get(cacheKey);
-    if (cached) {
-      // Touch entry to preserve LRU recency
-      setSearchCacheEntry(cacheKey, cached);
-      setResults(cached.results);
-      setTotalResults(cached.totalResults);
-      setLoading(false);
-      return;
-    }
-
-    setTotalResults(null);
-    setResults([]);
+    const controller = new AbortController();
+    const nextPage = (cached?.page ?? 0) + 1;
     setLoading(true);
-
-    const controller = new AbortController();
-
-    async function searchContent() {
-      try {
-        const API_KEY = import.meta.env.VITE_TMDB_API_KEY;
-        const url = companyId
-          ? `https://api.themoviedb.org/3/discover/movie?api_key=${API_KEY}&with_companies=${companyId}&language=en-US&sort_by=popularity.desc&page=1`
-          : `https://api.themoviedb.org/3/search/multi?api_key=${API_KEY}&language=en-US&query=${encodeURIComponent(query)}&page=1&include_adult=false`;
-        const response = await fetch(url, { signal: controller.signal });
-        if (!response.ok) {
-          throw new Error(`Search request failed with status ${response.status}`);
+    fetchResults({ query, companyId, type, year }, nextPage, controller.signal)
+      .then((next) => {
+        // Results can shift between pages while someone is loading more
+        const merged = new Map(
+          [...(cached?.results ?? []), ...next.results].map((item) => [
+            `${item.media_type}-${item.id}`,
+            item,
+          ])
+        );
+        const nextData = { ...next, results: [...merged.values()] };
+        if (resultsCache.size >= CACHE_LIMIT) {
+          resultsCache.delete(resultsCache.keys().next().value!);
         }
-        const data = await response.json();
+        resultsCache.set(cacheKey, nextData);
+        setData(nextData);
+        setLoading(false);
+      })
+      .catch(() => {
         if (controller.signal.aborted) return;
-
-        const filteredResults = (data.results || []).filter(
-          (item: SearchResult) =>
-            (item.media_type === "movie" ||
-              item.media_type === "tv" ||
-              companyId) &&
-            (item.backdrop_path || item.poster_path)
-        );
-        const nextTotalResults = data.total_results || null;
-        setSearchCacheEntry(cacheKey, {
-          results: filteredResults,
-          totalResults: nextTotalResults,
-        });
-        setResults(filteredResults);
-        setTotalResults(nextTotalResults);
-      } catch (error) {
-        if (isAbortError(error, controller.signal)) return;
-        console.error("Error searching content:", error);
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
+        setFailed(true);
+        setLoading(false);
+        if (cached) {
+          toast.error("Couldn't load more results");
+          setRequestedPage(cached.page); // so Load More can be tried again
         }
-      }
-    }
-
-    searchContent();
-    return () => {
-      controller.abort();
-      loadMoreAbortRef.current?.abort();
-      loadMoreAbortRef.current = null;
-    };
-  }, [query, companyId]);
-
-  // Load more for company search
-  const handleLoadMore = async () => {
-    if (!companyId || loadingMore) return;
-
-    loadMoreAbortRef.current?.abort();
-    const controller = new AbortController();
-    loadMoreAbortRef.current = controller;
-
-    setLoadingMore(true);
-    try {
-      const API_KEY = import.meta.env.VITE_TMDB_API_KEY;
-      const nextPage = page + 1;
-      const url = `https://api.themoviedb.org/3/discover/movie?api_key=${API_KEY}&with_companies=${companyId}&language=en-US&sort_by=popularity.desc&page=${nextPage}`;
-      const response = await fetch(url, { signal: controller.signal });
-      if (!response.ok) {
-        throw new Error(`Load more failed with status ${response.status}`);
-      }
-      const data = await response.json();
-      if (!isMountedRef.current || controller.signal.aborted) return;
-
-      const filteredResults: SearchResult[] = (data.results || []).filter(
-        (item: SearchResult) => item.backdrop_path || item.poster_path
-      );
-      setResults((prev) => {
-        const seen = new Set(prev.map((item) => item.id));
-        const uniqueNext = filteredResults.filter(
-          (item) => !seen.has(item.id)
-        );
-        return [...prev, ...uniqueNext];
       });
-      setPage(nextPage);
-    } catch (error) {
-      if (isAbortError(error, controller.signal)) return;
-      console.error("Error loading more results:", error);
-    } finally {
-      if (isMountedRef.current && loadMoreAbortRef.current === controller) {
-        loadMoreAbortRef.current = null;
-        setLoadingMore(false);
-      }
-    }
+    return () => controller.abort();
+  }, [cacheKey, requestedPage, hasSearch, query, companyId, type, year]);
+
+  const setParam = (key: string, value: string) =>
+    setSearchParams(
+      (prev) => {
+        if (value) prev.set(key, value);
+        else prev.delete(key);
+        return prev;
+      },
+      { replace: true }
+    );
+
+  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const next = String(new FormData(e.currentTarget).get("q")).trim();
+    if (next) setSearchParams({ q: next, ...(type !== "multi" && { type }) });
   };
 
-  if (loading) {
-    return (
-      <div className="mt-[68px] min-h-screen px-4 py-6 md:px-6 lg:px-8">
-        <div className="mb-6 inline-flex items-center gap-3 liquid-glass rounded-full px-5 py-2.5">
-          <SearchIcon className="h-4 w-4 text-white/75 shrink-0" />
-          <h1 className="font-display text-lg sm:text-xl font-semibold text-white tracking-tight">
-            {companyId
-              ? "Loading productions..."
-              : query
-                ? `Searching for "${query}"...`
-                : "Searching..."}
-          </h1>
-        </div>
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {Array.from({ length: 10 }).map((_, index) => (
-            <div
-              key={index}
-              className="aspect-[2/3] w-full rounded-[20px] bg-white/[0.04] ring-1 ring-white/10 animate-pulse"
-            />
-          ))}
-        </div>
-      </div>
-    );
-  }
+  // shortcut: TMDB search has no rating filter, so this only filters the pages loaded so far
+  const results = (data?.results ?? []).filter(
+    (item) => !minRating || item.vote_average >= minRating
+  );
+  const hasMore = data && data.page < data.totalPages;
 
   return (
     <div className="mt-[68px] min-h-screen px-4 py-6 md:px-6 lg:px-8">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="liquid-glass inline-flex items-center gap-3 rounded-full px-5 py-2.5">
-          <SearchIcon className="h-4 w-4 text-white/75 shrink-0" />
-          <h1 className="font-display text-lg sm:text-xl font-semibold text-white tracking-tight">
-            {results.length > 0
-              ? companyId && totalResults
-                ? `Productions: ${totalResults}`
-                : `Search results for "${query}"`
-              : companyId
-                ? "No productions found for this company."
-                : query
-                  ? `No results found for "${query}"`
-                  : "Search movies & TV shows"}
+      <div className="mb-6 space-y-4">
+        {companyId ? (
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+            Productions{data ? `: ${data.totalResults.toLocaleString()}` : ""}
           </h1>
-        </div>
-
-        {results.length > 0 && (
-          <span className="liquid-glass rounded-full px-4 py-1.5 text-xs font-medium text-neutral-300">
-            {results.length} {results.length === 1 ? "title" : "titles"}
-          </span>
+        ) : (
+          <>
+            <h1 className="sr-only">Search</h1>
+            <form
+              key={query}
+              onSubmit={handleSubmit}
+              role="search"
+              className="flex max-w-2xl items-center gap-2 rounded-full bg-white/[0.07] pl-4 pr-1.5 ring-1 ring-white/10 focus-within:ring-white/30"
+            >
+              <SearchIcon className="h-5 w-5 shrink-0 text-white/60" />
+              <input
+                name="q"
+                type="search"
+                defaultValue={query}
+                placeholder="Movies, shows, people…"
+                aria-label="Search movies, shows and people"
+                className="w-full min-w-0 bg-transparent px-1 py-3 text-base text-white placeholder-white/40 focus:outline-none"
+              />
+              <button type="submit" className="btn-primary h-9 px-4 text-sm">
+                Search
+              </button>
+            </form>
+            <div className="flex flex-wrap items-center gap-2">
+              <LiquidSegmentedControl<SearchType>
+                layoutId="search-type-lens"
+                value={type}
+                onChange={(value) => setParam("type", value === "multi" ? "" : value)}
+                options={TYPE_OPTIONS}
+              />
+              {isTitleSearch && (
+                <>
+                  <select
+                    aria-label="Year"
+                    value={year}
+                    onChange={(e) => setParam("year", e.target.value)}
+                    className={SELECT_CLASS}
+                  >
+                    <option value="">Any year</option>
+                    {YEARS.map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Minimum rating"
+                    value={minRating || ""}
+                    onChange={(e) => setParam("rating", e.target.value)}
+                    className={SELECT_CLASS}
+                  >
+                    <option value="">Any rating</option>
+                    {[9, 8, 7, 6, 5].map((value) => (
+                      <option key={value} value={value}>
+                        Rated {value}+
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </div>
+          </>
         )}
       </div>
 
-      {results.length > 0 ? (
+      {results.length > 0 || loading ? (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {results.map((result) => {
-            const resolvedType =
-              result.media_type || (result.first_air_date ? "tv" : "movie");
-            return (
-              <Thumbnail
-                key={`${resolvedType}-${result.id}`}
-                movie={{
-                  ...result,
-                  title: result.title || result.name || "Untitled",
-                  media_type: resolvedType,
+          {results.map((result) =>
+            result.media_type === "person" ? (
+              <PersonCard
+                key={`person-${result.id}`}
+                person={{
+                  id: result.id,
+                  name: result.title,
+                  profile_path: result.profile_path ?? null,
                 }}
+                subtitle={result.known_for
+                  ?.map((item) => item.title || item.name)
+                  .join(", ")}
+              />
+            ) : (
+              <Thumbnail
+                key={`${result.media_type}-${result.id}`}
+                movie={result}
                 viewMode="grid"
               />
-            );
-          })}
+            )
+          )}
+          {loading &&
+            Array.from({ length: 10 }).map((_, index) => (
+              <div
+                key={`loading-${index}`}
+                className="aspect-[2/3] w-full rounded-[20px] bg-white/[0.04] ring-1 ring-white/10 animate-pulse"
+              />
+            ))}
         </div>
       ) : (
-        <div className="liquid-glass rounded-[28px] max-w-md mx-auto my-12 p-8 sm:p-10 text-center space-y-3">
-          <div className="mx-auto w-14 h-14 rounded-full glass-chip flex items-center justify-center">
-            <SearchIcon className="w-6 h-6 text-white/70" />
+        <div className="glass-panel mx-auto my-12 max-w-md space-y-3 rounded-[28px] p-8 text-center sm:p-10">
+          <div className="glass-chip mx-auto flex h-14 w-14 items-center justify-center rounded-full">
+            <SearchIcon className="h-6 w-6 text-white/70" />
           </div>
-          <h2 className="font-display text-lg sm:text-xl font-semibold text-white">
-            {companyId
-              ? "No productions available"
-              : query
-                ? `Nothing matched "${query}"`
-                : "Start a search"}
+          <h2 className="font-display text-lg font-semibold text-white sm:text-xl">
+            {failed
+              ? "Search isn't working right now"
+              : companyId
+                ? "No productions available"
+                : query
+                  ? `Nothing matched "${query}"`
+                  : "Start a search"}
           </h2>
           <p className="text-sm text-neutral-400">
-            Try searching for another movie, series, or title keyword.
+            {failed
+              ? "Please try again in a moment."
+              : minRating || year
+                ? "Try a different year or a lower rating."
+                : "Try another movie, series or person."}
           </p>
+          {!query && !companyId && <RecentSearches />}
         </div>
       )}
 
-      {/* Load More button for company search */}
-      {companyId && totalResults && results.length < totalResults && (
-        <div className="flex justify-center mt-8">
+      {hasMore && !loading && (
+        <div className="mt-8 flex justify-center">
           <button
             type="button"
-            className="btn-glass px-7 py-3 text-sm disabled:opacity-50 disabled:pointer-events-none"
-            onClick={handleLoadMore}
-            disabled={loadingMore}
+            className="btn-glass px-7 py-3 text-sm"
+            onClick={() => setRequestedPage(data.page + 1)}
           >
-            {loadingMore ? "Loading..." : "Load More"}
+            Load More
           </button>
         </div>
       )}

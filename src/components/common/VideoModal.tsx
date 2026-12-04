@@ -404,8 +404,8 @@ const VideoModal: React.FC = () => {
           onClick={closeModal}
           className={`fixed inset-0 z-50 will-change-[opacity] ${
             reduceMotion
-              ? "bg-black/88"
-              : "bg-black/82 lg:backdrop-blur-sm"
+              ? "bg-black/90"
+              : "bg-black/80 lg:backdrop-blur-sm"
           }`}
         />
       )}
@@ -448,7 +448,7 @@ const VideoModal: React.FC = () => {
             className={`pointer-events-auto will-change-transform ${
               isMinimized
                 ? "w-[310px] sm:w-[344px]"
-                : "w-full max-w-[min(64rem,calc((100dvh-6rem)*16/9))]"
+                : "w-full max-w-[min(64rem,calc((100dvh-9rem)*16/9))]"
             }`}
             style={{
               touchAction: isMinimized ? "none" : undefined,
@@ -456,7 +456,7 @@ const VideoModal: React.FC = () => {
           >
             {/* Dark Liquid Glass Frame (avoids nested backdrop-filter over 60fps video iframe) */}
             <div
-              className={`flex flex-col overflow-hidden bg-[#121217]/96 border border-white/15 ${
+              className={`flex flex-col overflow-hidden bg-[#121217] border border-white/15 ${
                 isMinimized
                   ? "rounded-[22px] p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_24px_60px_-12px_rgba(0,0,0,0.92)]"
                   : "rounded-[26px] p-2 sm:p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_28px_80px_-14px_rgba(0,0,0,0.95)]"
@@ -693,6 +693,31 @@ const VideoModal: React.FC = () => {
                 {/* Prevent iframe from stealing pointer events while dragging PiP */}
                 {isDragging && <div className="absolute inset-0 z-20" />}
               </div>
+
+              {!isMinimized && !isTrailer && (
+                <p className="px-2 pt-2 text-[11px] leading-relaxed text-neutral-400 sm:text-xs [@media(max-height:500px)]:hidden">
+                  Not playing? Switch server above. Ads come from the video
+                  server, so we can't remove them. An ad blocker like{" "}
+                  <a
+                    href="https://github.com/gorhill/uBlock#readme"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-neutral-200 underline hover:text-white"
+                  >
+                    uBlock Origin
+                  </a>{" "}
+                  or the{" "}
+                  <a
+                    href="https://brave.com/download/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-neutral-200 underline hover:text-white"
+                  >
+                    Brave browser
+                  </a>{" "}
+                  blocks most of them.
+                </p>
+              )}
             </div>
           </motion.div>
         </div>

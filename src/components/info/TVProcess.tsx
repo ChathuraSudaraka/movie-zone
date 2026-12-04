@@ -8,6 +8,7 @@ import EpisodeList from "./EpisodeList";
 import axios from "axios";
 import { TorrentInfo } from "@/types/torrent";
 import LoadingIndicator from "./LoadingIndicator";
+import { addToWatchHistory } from "../../hooks/useWatchHistory";
 import {
   eztvShowCache,
   seasonEpisodesCache,
@@ -21,9 +22,10 @@ interface TVProcessProps {
   setSelectedSeason: (season: number) => void;
   selectedQuality: string;
   setSelectedQuality: (quality: string) => void;
-  currentPage: number;
+  currentPage: number | null;
   setCurrentPage: (page: number) => void;
   itemsPerPage: number;
+  activeEpisode: number;
 }
 
 const EZTV_BASE_URL = "/api/eztv";
@@ -151,7 +153,10 @@ async function fetchSeasonEpisodesCached(
       }`
     )
     .then((res) => {
-      const fetchedEps: TMDBEpisode[] = res.data?.episodes || [];
+      // crew/guest_stars are ~95% of the payload, unused, and would be serialized to sessionStorage
+      const fetchedEps: TMDBEpisode[] = (res.data?.episodes || []).map(
+        (ep: TMDBEpisode) => ({ ...ep, crew: undefined, guest_stars: undefined })
+      );
       seasonEpisodesCache.set(cacheKey, fetchedEps);
       return fetchedEps;
     })
@@ -173,6 +178,7 @@ export const TVProcess = React.memo(
     currentPage,
     setCurrentPage,
     itemsPerPage,
+    activeEpisode,
   }: TVProcessProps) => {
     const initialSeasonCacheKey =
       content?.id && selectedSeason ? `${content.id}:${selectedSeason}` : "";
@@ -252,6 +258,13 @@ export const TVProcess = React.memo(
         }
       };
     }, [checkNavigationNeeded, seasons]);
+
+    // A linked or resumed season can be far along the tab strip
+    useEffect(() => {
+      const list = seasonListRef.current;
+      const tab = list?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (list && tab) list.scrollLeft = tab.offsetLeft - list.clientWidth / 2;
+    }, [seasons]);
 
     useEffect(() => {
       const handleOutside = (e: MouseEvent) => {
@@ -471,9 +484,18 @@ export const TVProcess = React.memo(
       };
     }, [content?.id, selectedSeason, seasons, prefetchSeason]);
 
-    const handleWatchEpisode = useCallback((episode: TMDBEpisode) => {
-      console.log("Watch episode:", episode);
-    }, []);
+    const handleWatchEpisode = useCallback(
+      (episode: TMDBEpisode) =>
+        addToWatchHistory({
+          id: content.id,
+          title: content.title,
+          poster_path: content.poster_path || "",
+          media_type: "tv",
+          season: episode.season_number,
+          episode: episode.episode_number,
+        }),
+      [content]
+    );
 
     if (error) return <ErrorMessage message={error} />;
     if (isLoading) {
@@ -587,6 +609,7 @@ export const TVProcess = React.memo(
                     <button
                       type="button"
                       key={season.season_number}
+                      aria-current={active}
                       onClick={() => setSelectedSeason(season.season_number)}
                       onMouseEnter={() => prefetchSeason(season.season_number)}
                       onFocus={() => prefetchSeason(season.season_number)}
@@ -700,7 +723,8 @@ export const TVProcess = React.memo(
                 currentPage={currentPage}
                 setCurrentPage={setCurrentPage}
                 itemsPerPage={itemsPerPage}
-                imdbId={content?.imdb_id}
+                activeEpisode={activeEpisode}
+                showTitle={content.title}
                 tmdbId={content?.id?.toString()}
                 isFetchingTorrents={isFetchingTorrents}
               />

@@ -5,6 +5,7 @@ import { Movie } from "../../types/movie";
 import toast from "react-hot-toast";
 import { NavigateFunction } from "react-router-dom";
 import { addToList, removeFromList } from "../../utils/localList";
+import ShareModal from "../ShareModal";
 import InfoActions from "./InfoActions";
 import { backdropSrcSet, tmdbImage } from "../../utils/requests";
 import { OpenModalOptions } from "../../context/VideoModalContext";
@@ -14,10 +15,10 @@ interface InfoHeroProps {
   trailer: string | null;
   openModal: (url: string, options?: OpenModalOptions) => void;
   handleWatch: () => void;
+  watchLabel: string;
   handlePlayClick?: (source?: string) => void;
   isInMyList: boolean;
   setShowRatingModal: (show: boolean) => void;
-  user: null;
   navigate: NavigateFunction;
   type: string | undefined;
 }
@@ -27,6 +28,7 @@ export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
   trailer,
   openModal,
   handleWatch,
+  watchLabel,
   handlePlayClick,
   isInMyList,
   setShowRatingModal,
@@ -35,6 +37,7 @@ export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
   // Add local state for optimistic UI updates
   const [isUpdatingList, setIsUpdatingList] = useState(false);
   const [optimisticInList, setOptimisticInList] = useState(isInMyList);
+  const [showShare, setShowShare] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false); // Track image loading
   // Update local state when prop changes
   useEffect(() => {
@@ -76,33 +79,6 @@ export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
     } catch (error) {
       console.error("Error liking content:", error);
       toast.error("Failed to like content");
-    }
-  };
-
-  const handleShareContent = async () => {
-    if (!content) return;
-
-    try {
-      const shareUrl = `${window.location.origin}/info/${content.media_type}/${content.id}`;
-
-      // Use Web Share API if available
-      if (navigator.share) {
-        await navigator.share({
-          title: content.title,
-          text: `Check out ${content.title} on MovieZone!`,
-          url: shareUrl,
-        });
-      } else {
-        // Fallback to clipboard copy
-        await navigator.clipboard.writeText(shareUrl);
-        toast.success("Link copied to clipboard");
-      }
-    } catch (error) {
-      console.error("Error sharing content:", error);
-      // Only show error for clipboard operations, not for share dialog dismissals
-      if (!navigator.share) {
-        toast.error("Failed to copy link");
-      }
     }
   };
 
@@ -151,6 +127,8 @@ export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
               <img
                 src={`https://image.tmdb.org/t/p/w500${content.poster_path}`}
                 alt={content.title}
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
             </motion.div>
@@ -210,12 +188,13 @@ export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
               openModal={openModal}
               content={content}
               handleWatch={handleWatch}
+              watchLabel={watchLabel}
               handlePlayClick={handlePlayClick}
               isInMyList={optimisticInList}
               isUpdatingList={isUpdatingList}
               handleMyList={handleMyList}
               handleLike={handleLike}
-              handleShareContent={handleShareContent}
+              handleShareContent={() => setShowShare(true)}
               setShowRatingModal={setShowRatingModal}
             />
 
@@ -244,6 +223,9 @@ export const InfoHero: React.FC<InfoHeroProps> = React.memo(({
           </div>
         </div>
       </motion.div>
+      {showShare && (
+        <ShareModal content={content} onClose={() => setShowShare(false)} />
+      )}
     </div>
   );
 });

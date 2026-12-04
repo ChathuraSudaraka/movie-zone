@@ -44,7 +44,7 @@ export const LoadingSkeleton: React.FC = () => (
     {/* Details & Cast Skeleton */}
     <div className="px-4 py-10 md:px-8 lg:px-16">
       <div className="max-w-6xl mx-auto space-y-10">
-        <div className="liquid-glass rounded-[28px] p-6 sm:p-7 space-y-4">
+        <div className="glass-panel rounded-[28px] p-6 sm:p-7 space-y-4">
           <div className="h-7 w-48 rounded-xl bg-white/[0.06] animate-pulse" />
           <div className="h-24 w-full rounded-2xl bg-white/[0.04] animate-pulse" />
         </div>

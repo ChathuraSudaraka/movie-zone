@@ -218,7 +218,7 @@ function Banner({ fetchUrl }: Props) {
           transition={{ delay: 0.2, duration: 0.5, ease: [0.32, 0.72, 0, 1] }}
           className="flex flex-wrap items-center gap-2 md:gap-2.5 text-white/95 text-xs xs:text-sm md:text-[15px]"
         >
-          {movie.vote_average && (
+          {!!movie.vote_average && (
             <span className="liquid-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-semibold text-white">
               <FaStar className="text-[11px] text-amber-400" />
               {movie.vote_average.toFixed(1)}
@@ -237,7 +237,7 @@ function Banner({ fetchUrl }: Props) {
           <span className="liquid-glass rounded-full px-3 py-1 font-medium whitespace-nowrap">
             {movie.media_type === "movie" ? "Movie" : "TV Series"}
           </span>
-          {movie.runtime && movie.runtime > 0 && (
+          {!!movie.runtime && movie.runtime > 0 && (
             <span className="liquid-glass rounded-full px-3 py-1 font-medium whitespace-nowrap">
               {Math.floor(movie.runtime / 60)}h {movie.runtime % 60}m
             </span>

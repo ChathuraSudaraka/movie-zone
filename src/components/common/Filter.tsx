@@ -1,48 +1,87 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { FiFilter, FiChevronDown, FiRefreshCw } from "react-icons/fi";
-import { MdOutlineCategory, MdLocalFireDepartment } from "react-icons/md";
-import { BsCalendar3, BsStarFill } from "react-icons/bs";
+import {
+  MdLanguage,
+  MdLocalFireDepartment,
+  MdOutlineCategory,
+  MdOutlineTv,
+} from "react-icons/md";
+import { BsCalendar3, BsClock, BsStar, BsStarFill } from "react-icons/bs";
 import { TbArrowsSort } from "react-icons/tb";
-import { loadFilterState, saveFilterState } from "@/utils/filterState";
-import { FilterOptions } from "@/types/filters";
-import { LiquidSlider } from "./LiquidGlassControls";
+import { XIcon } from "lucide-react";
+import {
+  countryName,
+  DEFAULT_SORT,
+  EMPTY_FILTERS,
+  FilterOptions,
+  GENRES,
+  languageName,
+  MediaType,
+  RUNTIMES,
+} from "@/utils/discover";
+import { getWatchProviders, WatchProvider } from "@/utils/watchProviders";
 
 interface FilterProps {
-  initialFilters?: FilterOptions;
-  onFilterChange: (filters: FilterOptions) => void;
+  type: MediaType;
+  filters: FilterOptions;
+  onChange: (filters: FilterOptions) => void;
   onClose?: () => void;
-  onApply?: (filters: FilterOptions) => void;  // Modified this line
+  onApply?: () => void;
   isMobile?: boolean;
 }
 
 const CURRENT_YEAR = new Date().getFullYear();
-const YEARS = Array.from({ length: 50 }, (_, i) => CURRENT_YEAR - i);
+const YEARS = Array.from({ length: CURRENT_YEAR - 1919 }, (_, i) =>
+  String(CURRENT_YEAR - i)
+);
+const RATINGS = ["9", "8", "7", "6", "5"];
 
-const GENRE_CATEGORIES = {
-  Popular: ["Action", "Comedy", "Drama", "Horror"],
-  Story: ["Adventure", "Romance", "Mystery", "Crime"],
-  Style: ["Animation", "Documentary", "Fantasy", "Sci-Fi"],
-  Family: ["Family", "Thriller"],
-};
+const byName =
+  (name: (code: string) => string) =>
+  (a: string, b: string) =>
+    name(a).localeCompare(name(b));
+
+const LANGUAGES = [
+  "ar", "cn", "da", "de", "en", "es", "fr", "hi", "id", "it", "ja", "ko", "ml",
+  "nl", "no", "pl", "pt", "ru", "si", "sv", "ta", "te", "th", "tr", "zh",
+].sort(byName(nameLanguage));
+const COUNTRIES = [
+  "AR", "AU", "BE", "BR", "CA", "CN", "DE", "DK", "ES", "FR", "GB", "HK", "ID",
+  "IE", "IN", "IT", "JP", "KR", "LK", "MX", "NL", "NO", "NZ", "PL", "SE", "TH",
+  "TR", "TW", "US", "ZA",
+].sort(byName(countryName));
+
+// TMDB files Cantonese under "cn", which is not a real language code
+function nameLanguage(code: string) {
+  return code === "cn" ? "Cantonese" : languageName(code);
+}
 
 const SORT_OPTIONS = [
-  { value: "popularity.desc", label: "Popular", icon: MdLocalFireDepartment },
+  { value: DEFAULT_SORT, label: "Popular", icon: MdLocalFireDepartment },
   { value: "vote_average.desc", label: "Top Rated", icon: BsStarFill },
   { value: "release_date.desc", label: "Newest", icon: BsCalendar3 },
   { value: "release_date.asc", label: "Oldest", icon: BsCalendar3 },
 ];
 
-interface FilterSectionProps {
+function guessRegion() {
+  const region = navigator.language.split("-")[1]?.toUpperCase() ?? "";
+  return COUNTRIES.includes(region) ? region : "US";
+}
+
+const toggle = (list: string, value: string) => {
+  const values = list ? list.split(",") : [];
+  return (
+    values.includes(value)
+      ? values.filter((item) => item !== value)
+      : [...values, value]
+  ).join(",");
+};
+
+const FilterSection: React.FC<{
   title: string;
   icon: React.ElementType;
   children: React.ReactNode;
-}
-
-const FilterSection: React.FC<FilterSectionProps> = ({
-  title,
-  icon: Icon,
-  children,
-}) => {
+}> = ({ title, icon: Icon, children }) => {
   const [isExpanded, setIsExpanded] = useState(true);
 
   return (
@@ -50,10 +89,11 @@ const FilterSection: React.FC<FilterSectionProps> = ({
       <button
         type="button"
         onClick={() => setIsExpanded(!isExpanded)}
+        aria-expanded={isExpanded}
         className="w-full flex items-center justify-between p-3.5 sm:p-4 hover:bg-white/[0.04] transition-colors duration-200 group"
       >
         <div className="flex items-center gap-3 text-neutral-200">
-          <Icon className="w-4 h-4 text-neutral-300 group-hover:scale-110 transition-transform" />
+          <Icon className="w-4 h-4 text-neutral-300" />
           <span className="text-sm font-medium group-hover:text-white transition-colors">
             {title}
           </span>
@@ -64,124 +104,87 @@ const FilterSection: React.FC<FilterSectionProps> = ({
           }`}
         />
       </button>
-      <div
-        className={`overflow-hidden transition-all duration-300 ease-in-out ${
-          isExpanded ? "h-full opacity-100" : "max-h-0 opacity-0"
-        }`}
-      >
-        <div className="px-3.5 pb-4 pt-1 sm:px-4 overflow-x-hidden">{children}</div>
-      </div>
+      {isExpanded && (
+        <div className="px-3.5 pb-4 pt-1 sm:px-4">{children}</div>
+      )}
     </div>
   );
 };
 
-export default function Filter({ 
-  initialFilters, 
-  onFilterChange, 
-  onClose, 
+const Chip: React.FC<{
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  className?: string;
+}> = ({ active, onClick, children, className = "" }) => (
+  <button
+    type="button"
+    aria-pressed={active}
+    onClick={onClick}
+    className={`flex items-center justify-center gap-2 px-2.5 py-2 text-xs sm:text-[13px] rounded-[14px] border transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+      active
+        ? "bg-white/[0.14] text-white border-white/20 font-semibold"
+        : "bg-white/[0.04] text-neutral-300 border-white/10 hover:bg-white/10 hover:text-white"
+    } ${className}`}
+  >
+    {children}
+  </button>
+);
+
+const Select: React.FC<{
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: React.ReactNode;
+}> = ({ label, value, onChange, children }) => (
+  <label className="block min-w-0">
+    <span className="mb-1.5 block text-[11px] text-neutral-500">{label}</span>
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="w-full rounded-[14px] border border-white/10 bg-ink-800 px-2.5 py-2 text-xs sm:text-[13px] text-neutral-200 focus:border-white/30 focus:outline-none"
+    >
+      {children}
+    </select>
+  </label>
+);
+
+export default function Filter({
+  type,
+  filters,
+  onChange,
+  onClose,
   onApply,
-  isMobile 
+  isMobile,
 }: FilterProps) {
-  const [filters, setFilters] = React.useState<FilterOptions>(() => {
-    // Try to load saved state first, then fall back to initialFilters or defaults
-    const savedState = loadFilterState(window.location.pathname);
-    return savedState || initialFilters || {
-      genre: "",
-      year: "",
-      sort: "popularity.desc",
-    };
-  });
-
-  // Sync with initialFilters and save to localStorage when filters change
-  React.useEffect(() => {
-    if (initialFilters) {
-      setFilters(current => ({
-        ...current,
-        ...initialFilters
-      }));
-    }
-  }, [initialFilters]);
-
-  const yearDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onFilterChangeRef = useRef(onFilterChange);
+  const [providers, setProviders] = useState<WatchProvider[]>([]);
+  const region = filters.region || guessRegion();
 
   useEffect(() => {
-    onFilterChangeRef.current = onFilterChange;
-  }, [onFilterChange]);
-
-  useEffect(() => {
+    let cancelled = false;
+    getWatchProviders(type, region)
+      .then((list) => !cancelled && setProviders(list))
+      .catch(() => !cancelled && setProviders([]));
     return () => {
-      if (yearDebounceRef.current !== null) {
-        clearTimeout(yearDebounceRef.current);
-        yearDebounceRef.current = null;
-      }
+      cancelled = true;
     };
-  }, []);
+  }, [type, region]);
 
-  React.useEffect(() => {
-    saveFilterState(window.location.pathname, filters);
-  }, [filters]);
+  const update = (changes: Partial<FilterOptions>) =>
+    onChange({ ...filters, ...changes });
+  const set = (key: keyof FilterOptions) => (value: string) =>
+    update({ [key]: value });
 
-  const handleFilterChange = (key: keyof FilterOptions, value: string) => {
-    const newFilters = {
-      ...filters,
-      [key]: value.toLowerCase()
-    };
-    setFilters(newFilters);
-
-    if (!isMobile) {
-      if (yearDebounceRef.current !== null) {
-        clearTimeout(yearDebounceRef.current);
-        yearDebounceRef.current = null;
-      }
-
-      if (key === "year") {
-        yearDebounceRef.current = setTimeout(() => {
-          yearDebounceRef.current = null;
-          onFilterChangeRef.current(newFilters);
-        }, 180);
-      } else {
-        onFilterChangeRef.current(newFilters);
-      }
-    }
-  };
-
-  const handleReset = () => {
-    if (yearDebounceRef.current !== null) {
-      clearTimeout(yearDebounceRef.current);
-      yearDebounceRef.current = null;
-    }
-
-    const defaultFilters = {
-      genre: "",
-      year: "",
-      sort: "popularity.desc",
-    };
-    setFilters(defaultFilters);
-    
-    // Always trigger the reset immediately, regardless of mobile/desktop
-    if (isMobile && onApply) {
-      onApply(defaultFilters);
-    } else {
-      onFilterChange(defaultFilters);
-    }
-  };
-
-  const handleApply = () => {
-    if (isMobile && onApply) {
-      onApply(filters); // Pass current filters to parent
-    }
-  };
-
-  // Helper function to check if a filter is active
-  const isFilterActive = (key: keyof FilterOptions, value: string): boolean => {
-    return filters[key]?.toLowerCase() === value.toLowerCase();
-  };
+  const genres = filters.genre.split(",");
+  const selectedProviders = filters.provider.split(",");
 
   return (
-    <div className={`w-full flex flex-col bg-transparent ${isMobile ? "h-screen" : "h-full"}`}>
-      {/* Sticky Header */}
-      <div className="sticky top-0 z-20 p-4 border-b border-white/10 backdrop-blur-md bg-ink-950/35 flex items-center justify-between">
+    <div
+      className={`w-full flex flex-col bg-transparent ${
+        isMobile ? "h-dvh" : "h-full"
+      }`}
+    >
+      <div className="z-20 shrink-0 p-4 border-b border-white/10 bg-ink-900/95 flex items-center justify-between">
         <h3 className="text-base font-semibold text-white flex items-center gap-2.5">
           <FiFilter className="w-4 h-4 text-neutral-300" />
           <span>Filters</span>
@@ -189,7 +192,7 @@ export default function Filter({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={handleReset}
+            onClick={() => onChange({ ...EMPTY_FILTERS, tag: filters.tag })}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-neutral-300 hover:text-white hover:bg-white/10 transition-colors group"
           >
             <FiRefreshCw className="w-3.5 h-3.5 group-hover:rotate-180 transition-transform duration-500" />
@@ -199,116 +202,192 @@ export default function Filter({
             <button
               type="button"
               onClick={onClose}
-              className="md:hidden w-10 h-10 flex items-center justify-center rounded-lg
-                       bg-gray-800/50 text-gray-400 hover:text-white 
-                       hover:bg-gray-700/50 transition-all"
+              aria-label="Close filters"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/[0.06] text-neutral-300 hover:bg-white/15 hover:text-white transition-colors"
             >
-              <svg
-                className="w-6 h-6"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
+              <XIcon className="h-4 w-4" />
             </button>
           )}
         </div>
       </div>
 
-      {/* Scrollable Content with Better Mobile Support */}
-      <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-safe">
-        <div>
-          {/* Genres Section */}
-          <FilterSection title="Genres" icon={MdOutlineCategory}>
-            <div className="grid grid-cols-2 gap-2">
-              {Object.entries(GENRE_CATEGORIES).map(([category, genres]) => (
-                <React.Fragment key={category}>
-                  {genres.map((genre) => {
-                    const genreValue = genre.toLowerCase();
-                    const isActive = isFilterActive("genre", genreValue);
-                    return (
-                      <button
-                        key={genre}
-                        type="button"
-                        onClick={() => handleFilterChange("genre", genreValue)}
-                        className={`px-3.5 py-2 text-xs sm:text-sm rounded-[14px] border transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ${
-                          isActive
-                            ? "liquid-refract bg-white/[0.2] text-white border-white/35 font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.45)]"
-                            : "bg-white/[0.04] text-neutral-300 border-white/10 hover:bg-white/10 hover:text-white"
-                        }`}
-                      >
-                        {genre}
-                      </button>
-                    );
-                  })}
-                </React.Fragment>
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
+        <FilterSection title="Genres" icon={MdOutlineCategory}>
+          <div className="grid grid-cols-2 gap-2">
+            {GENRES[type].map(({ slug, name }) => (
+              <Chip
+                key={slug}
+                active={genres.includes(slug)}
+                onClick={() => update({ genre: toggle(filters.genre, slug) })}
+              >
+                {name}
+              </Chip>
+            ))}
+          </div>
+        </FilterSection>
+
+        <FilterSection title="Year" icon={BsCalendar3}>
+          <div className="grid grid-cols-2 gap-2">
+            <Select label="From" value={filters.from} onChange={set("from")}>
+              <option value="">Any</option>
+              {YEARS.filter((year) => !filters.to || year <= filters.to).map(
+                (year) => (
+                  <option key={year}>{year}</option>
+                )
+              )}
+            </Select>
+            <Select label="To" value={filters.to} onChange={set("to")}>
+              <option value="">Any</option>
+              {YEARS.filter((year) => !filters.from || year >= filters.from).map(
+                (year) => (
+                  <option key={year}>{year}</option>
+                )
+              )}
+            </Select>
+          </div>
+        </FilterSection>
+
+        <FilterSection title="Minimum rating" icon={BsStar}>
+          <div className="grid grid-cols-5 gap-1.5">
+            {RATINGS.map((rating) => (
+              <Chip
+                key={rating}
+                active={filters.rating === rating}
+                onClick={() =>
+                  update({ rating: filters.rating === rating ? "" : rating })
+                }
+              >
+                {rating}+
+              </Chip>
+            ))}
+          </div>
+        </FilterSection>
+
+        <FilterSection
+          title={type === "tv" ? "Episode length" : "Length"}
+          icon={BsClock}
+        >
+          <div className="grid grid-cols-1 gap-2">
+            {RUNTIMES[type].map(({ value, label }) => (
+              <Chip
+                key={value}
+                active={filters.runtime === value}
+                onClick={() =>
+                  update({ runtime: filters.runtime === value ? "" : value })
+                }
+              >
+                {label}
+              </Chip>
+            ))}
+          </div>
+        </FilterSection>
+
+        <FilterSection title="Language & country" icon={MdLanguage}>
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              label="Original language"
+              value={filters.language}
+              onChange={set("language")}
+            >
+              <option value="">Any</option>
+              {LANGUAGES.map((code) => (
+                <option key={code} value={code}>
+                  {nameLanguage(code)}
+                </option>
               ))}
-            </div>
-          </FilterSection>
+            </Select>
+            <Select
+              label="Made in"
+              value={filters.country}
+              onChange={set("country")}
+            >
+              <option value="">Any</option>
+              {COUNTRIES.map((code) => (
+                <option key={code} value={code}>
+                  {countryName(code)}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </FilterSection>
 
-          {/* Year Section */}
-          <FilterSection title="Year" icon={BsCalendar3}>
-            <div className="space-y-3">
-              <LiquidSlider
-                min={YEARS[YEARS.length - 1]}
-                max={CURRENT_YEAR}
-                value={Number(filters.year) || CURRENT_YEAR}
-                onChange={(val) => handleFilterChange("year", val)}
-                ariaLabel="Release Year"
-              />
-              <div className="flex justify-between items-center">
-                <span className="text-xs text-neutral-500">
-                  {YEARS[YEARS.length - 1]}
-                </span>
-                <span className="glass-chip text-xs font-medium px-3 py-1 rounded-full text-white">
-                  {filters.year || "All Years"}
-                </span>
-                <span className="text-xs text-neutral-500">{CURRENT_YEAR}</span>
-              </div>
-            </div>
-          </FilterSection>
-
-          {/* Sort Section */}
-          <FilterSection title="Sort By" icon={TbArrowsSort}>
-            <div className="grid grid-cols-2 gap-2">
-              {SORT_OPTIONS.map(({ value, label, icon: Icon }) => {
-                const isActive = isFilterActive("sort", value);
+        <FilterSection title="Streaming on" icon={MdOutlineTv}>
+          <Select
+            label="Available in"
+            value={region}
+            onChange={(value) => update({ region: value, provider: "" })}
+          >
+            {COUNTRIES.map((code) => (
+              <option key={code} value={code}>
+                {countryName(code)}
+              </option>
+            ))}
+          </Select>
+          {providers.length > 0 ? (
+            <div className="mt-3 grid grid-cols-6 gap-2">
+              {providers.map((provider) => {
+                const id = String(provider.provider_id);
+                const active = selectedProviders.includes(id);
                 return (
                   <button
-                    key={value}
+                    key={id}
                     type="button"
-                    onClick={() => handleFilterChange("sort", value)}
-                    className={`px-3 py-2 text-xs sm:text-sm rounded-[14px] border flex items-center gap-2 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] ${
-                      isActive
-                        ? "liquid-refract bg-white/[0.2] text-white border-white/35 font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.45)]"
-                        : "bg-white/[0.04] text-neutral-300 border-white/10 hover:bg-white/10 hover:text-white"
+                    title={provider.provider_name}
+                    aria-label={provider.provider_name}
+                    aria-pressed={active}
+                    onClick={() =>
+                      update({ provider: toggle(filters.provider, id), region })
+                    }
+                    className={`aspect-square overflow-hidden rounded-[10px] transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                      active
+                        ? "ring-2 ring-white"
+                        : "opacity-60 ring-1 ring-white/10 hover:opacity-100"
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{label}</span>
+                    <img
+                      src={`https://image.tmdb.org/t/p/w92${provider.logo_path}`}
+                      alt=""
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
                   </button>
                 );
               })}
             </div>
-          </FilterSection>
-        </div>
+          ) : (
+            <p className="mt-3 text-xs text-neutral-500">
+              No streaming data for this country.
+            </p>
+          )}
+          <p className="mt-3 text-[11px] text-neutral-500">
+            Streaming data by JustWatch
+          </p>
+        </FilterSection>
+
+        <FilterSection title="Sort by" icon={TbArrowsSort}>
+          <div className="grid grid-cols-2 gap-2">
+            {SORT_OPTIONS.map(({ value, label, icon: Icon }) => (
+              <Chip
+                key={value}
+                active={filters.sort === value}
+                onClick={() => update({ sort: value })}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{label}</span>
+              </Chip>
+            ))}
+          </div>
+        </FilterSection>
       </div>
 
-      {/* Mobile Action Bar */}
       {isMobile && (
-        <div className="sticky bottom-0 p-4 border-t border-white/10 backdrop-blur-md bg-ink-950/40">
+        <div className="shrink-0 p-4 border-t border-white/10 bg-ink-900/95">
           <button
             type="button"
-            onClick={handleApply}
+            onClick={onApply}
             className="btn-primary w-full py-3 px-4 text-sm"
           >
-            Apply Filters
+            Show results
           </button>
         </div>
       )}

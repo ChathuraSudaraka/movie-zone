@@ -6,11 +6,12 @@ import { TVProcess } from "./TVProcess";
 interface DownloadSectionProps {
   type: string | undefined;
   content: Movie;
-  currentPage: number;
+  currentPage: number | null;
   setCurrentPage: (page: number) => void;
   itemsPerPage: number;
   selectedSeason: number;
   setSelectedSeason: (season: number) => void;
+  activeEpisode: number;
 }
 
 export const DownloadSection: React.FC<DownloadSectionProps> = React.memo(
@@ -22,6 +23,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = React.memo(
     itemsPerPage,
     selectedSeason,
     setSelectedSeason,
+    activeEpisode,
   }) => {
     const isMovie = type === "movie";
     const [selectedQuality, setSelectedQuality] = useState<string>("All");
@@ -31,7 +33,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = React.memo(
     }, [content?.id]);
 
     return (
-      <section className="liquid-glass rounded-[28px] p-5 sm:p-7">
+      <section className="glass-panel rounded-[28px] p-5 sm:p-7">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-5 mb-6 border-b border-white/10">
           <div>
             <h2 className="font-display text-xl sm:text-2xl font-semibold text-white">
@@ -53,7 +55,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = React.memo(
           {isMovie ? (
             <MovieProcess
               content={content}
-              currentPage={currentPage}
+              currentPage={currentPage ?? 1}
               setCurrentPage={setCurrentPage}
               itemsPerPage={itemsPerPage}
             />
@@ -67,6 +69,7 @@ export const DownloadSection: React.FC<DownloadSectionProps> = React.memo(
               currentPage={currentPage}
               setCurrentPage={setCurrentPage}
               itemsPerPage={itemsPerPage}
+              activeEpisode={activeEpisode}
             />
           )}
         </div>

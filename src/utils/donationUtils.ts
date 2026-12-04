@@ -20,12 +20,6 @@ export const saveDonationRecord = async (donationData: DonationData): Promise<vo
     
     console.log('Donation recorded:', donationData);
     
-    // If you have Supabase set up, you could also save there:
-    // const { error } = await supabase
-    //   .from('donations')
-    //   .insert([donationData]);
-    // 
-    // if (error) throw error;
     
   } catch (error) {
     console.error('Failed to save donation record:', error);

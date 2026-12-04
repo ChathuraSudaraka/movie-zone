@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /search
+Disallow: /my-list
+
+Sitemap: https://movie-zone.pages.dev/sitemap.xml

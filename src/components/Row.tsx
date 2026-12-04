@@ -92,7 +92,13 @@ function Row({ title, fetchUrl, mediaType = "movie" }: Props) {
       try {
         setIsLoading(true);
         const request = await axios.get(fetchUrl);
-        if (!cancelled && request.data?.results) {
+        // Collections return "parts" instead of "results"
+        const items: Movie[] | undefined =
+          request.data?.results ??
+          request.data?.parts?.sort((a: Movie, b: Movie) =>
+            (a.release_date || "9999").localeCompare(b.release_date || "9999")
+          );
+        if (!cancelled && items) {
           let resolvedType = "movie";
           if (
             fetchUrl.includes("/tv/") ||
@@ -103,7 +109,7 @@ function Row({ title, fetchUrl, mediaType = "movie" }: Props) {
             resolvedType = "mixed";
           }
 
-          const results = request.data.results.map((item: Movie) => ({
+          const results = items.map((item) => ({
             ...item,
             media_type:
               resolvedType === "mixed"
@@ -150,6 +156,8 @@ function Row({ title, fetchUrl, mediaType = "movie" }: Props) {
       </div>
     );
   }
+
+  if (movies.length === 0) return null;
 
   return (
     <div ref={containerRef} className="row-perf mb-10 md:mb-12">

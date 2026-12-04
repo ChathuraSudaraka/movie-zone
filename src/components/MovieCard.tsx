@@ -5,7 +5,6 @@ import { XIcon } from "lucide-react";
 import { Movie } from "../types/movie";
 import toast from "react-hot-toast";
 import { useIsInMovieList } from "../hooks/useMovieList";
-import { addToWatchHistory } from "../hooks/useWatchHistory";
 import { addToList, removeFromList, isInList } from "../utils/localList";
 import { tmdbImage, posterSrcSet } from "../utils/requests";
 
@@ -76,13 +75,6 @@ function MovieCardComponent({
   };
 
   const handleCardClick = () => {
-    window.scrollTo(0, 0);
-    addToWatchHistory({
-      id: movie.id,
-      title,
-      poster_path: movie.poster_path || "",
-      media_type: mediaType,
-    });
     navigate(`/info/${mediaType}/${movie.id}`);
   };
 
@@ -98,10 +90,10 @@ function MovieCardComponent({
 
   return (
     <div
-      className="group aspect-[2/3] w-full relative rounded-[20px] overflow-hidden cursor-pointer bg-ink-900 ring-1 ring-white/[0.16] shadow-[0_10px_24px_-12px_rgba(0,0,0,0.75)] transition-transform duration-300 ease-ios
+      className="group aspect-[2/3] w-full relative rounded-[20px] overflow-hidden cursor-pointer bg-ink-900 ring-1 ring-white/10 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.75)] transition-transform duration-300 ease-ios
                  after:content-[''] after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit]
-                 after:shadow-[inset_0_1px_0_rgba(255,255,255,0.34),inset_0_0_0_1px_rgba(255,255,255,0.12)]
-                 [@media(hover:hover)]:hover:z-20 [@media(hover:hover)]:hover:-translate-y-1.5 [@media(hover:hover)]:hover:scale-[1.03] [@media(hover:hover)]:hover:ring-white/40 [@media(hover:hover)]:hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.85)]"
+                 after:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]
+                 [@media(hover:hover)]:hover:z-20 [@media(hover:hover)]:hover:-translate-y-1.5 [@media(hover:hover)]:hover:scale-[1.03] [@media(hover:hover)]:hover:ring-white/25 [@media(hover:hover)]:hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.85)]"
       onMouseEnter={() => {
         if (CAN_HOVER) {
           setIsHovered(true);
