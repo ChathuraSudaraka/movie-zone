@@ -12,39 +12,32 @@ import {
   HardDrive,
   Copy,
   Check,
+  Share2,
 } from "lucide-react";
 import { TMDBEpisode } from "@/types/movie";
 import { TorrentInfo } from "@/types/torrent";
-import {
-  useVideoModal,
-  VideoSourceOption,
-} from "@/context/VideoModalContext";
+import { useVideoModal } from "@/context/VideoModalContext";
 import {
   formatTorrentQuality,
   getTorrentHealth,
 } from "@/utils/torrentUtils";
 import { isLowRamOrReducedMotion } from "../../utils/downloadCache";
 import { preconnectOrigin } from "../../utils/streamPreconnect";
+import { getStreamSources, STREAM_SERVERS } from "../../utils/streamSources";
+import { shareLink } from "../../utils/share";
 import toast from "react-hot-toast";
 
 interface EpisodeItemProps {
   episode: TMDBEpisode;
+  /** The last episode played, or the one a shared link points to. */
+  isActive: boolean;
+  showTitle: string;
   onWatch: () => void;
   torrents?: TorrentInfo[];
   selectedQuality: string;
-  imdbId?: string;
   tmdbId?: string;
   isLoadingTorrents?: boolean;
 }
-
-const SOURCE_OPTIONS = [
-  { key: "primary", name: "VidSrc.to (Primary)" },
-  { key: "secondary", name: "VidSrc.cc" },
-  { key: "tertiary", name: "EmbedSu" },
-  { key: "quaternary", name: "MovieLair" },
-  { key: "fifth", name: "VidLink.pro" },
-  { key: "fallback", name: "SmashyStream" },
-];
 
 const formatDate = (dateStr?: string) => {
   if (!dateStr) return "TBA";
@@ -59,8 +52,10 @@ const formatDate = (dateStr?: string) => {
 
 const EpisodeItem: React.FC<EpisodeItemProps> = ({
   episode,
+  isActive,
+  showTitle,
+  onWatch,
   torrents = [],
-  imdbId,
   tmdbId,
   isLoadingTorrents = false,
 }) => {
@@ -87,59 +82,14 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, [showSourceDropdown]);
 
-  const getEpisodeSources = (): VideoSourceOption[] => {
-    if (!tmdbId || !episode?.season_number || !episode?.episode_number)
-      return [];
-    const s = episode.season_number;
-    const e = episode.episode_number;
-    return [
-      {
-        key: "primary",
-        name: "VidSrc.to",
-        url: imdbId
-          ? `https://vidsrc.to/embed/tv/${imdbId}/${s}/${e}`
-          : `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${s}/${e}`,
-      },
-      {
-        key: "secondary",
-        name: "VidSrc.cc",
-        url: `https://vidsrc.cc/v2/embed/tv/${tmdbId}/${s}/${e}`,
-      },
-      {
-        key: "fifth",
-        name: "VidLink.pro",
-        url: `https://vidlink.pro/tv/${tmdbId}/${s}/${e}`,
-      },
-      {
-        key: "tertiary",
-        name: "EmbedSu",
-        url: `https://embedsu.org/embed/tv/${tmdbId}/${s}/${e}`,
-      },
-      {
-        key: "quaternary",
-        name: "MovieLair",
-        url: `https://movielair.cc/watch-tv/${tmdbId}?season=${s}&episode=${e}`,
-      },
-      {
-        key: "fallback",
-        name: "SmashyStream",
-        url: `https://player.smashy.stream/tv/${tmdbId}/${s}/${e}`,
-      },
-    ];
-  };
+  const warmPrimaryStream = () => preconnectOrigin(STREAM_SERVERS[0].baseUrl);
 
-  const warmPrimaryStream = () => {
-    preconnectOrigin(imdbId ? "https://vidsrc.to" : "https://vidsrc.cc");
-  };
-
-  const handlePlayClick = (sourceType: string = "primary") => {
-    const allSources = getEpisodeSources();
-    if (!allSources.length) {
-      toast.error(
-        `Episode ${episode.episode_number} is currently unavailable from all sources.`
-      );
-      return;
-    }
+  const handlePlayClick = (sourceType?: string) => {
+    if (!tmdbId) return;
+    const allSources = getStreamSources(tmdbId, {
+      season: episode.season_number,
+      episode: episode.episode_number,
+    });
 
     const chosen =
       allSources.find((src) => src.key === sourceType) || allSources[0];
@@ -153,7 +103,14 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
       kind: "stream",
     });
     toast.success(`Playing Episode ${episode.episode_number}`);
+    onWatch();
   };
+
+  const handleShare = () =>
+    shareLink(
+      `${showTitle} S${episode.season_number} E${episode.episode_number}`,
+      `/info/tv/${tmdbId}?season=${episode.season_number}&episode=${episode.episode_number}`
+    );
 
   const handleCopyMagnet = async (magnet: string, key: string) => {
     if (!magnet) return;
@@ -174,6 +131,8 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
   return (
     <div
       className={`glass-chip group relative flex flex-col p-4 sm:p-5 rounded-[22px] hover:border-white/25 transition-colors duration-200 ${
+        isActive ? "ring-1 ring-white/50" : ""
+      } ${
         showSourceDropdown ? "z-30" : ""
       }`}
     >
@@ -183,7 +142,7 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
           {episode.still_path ? (
             <button
               type="button"
-              onClick={() => handlePlayClick("primary")}
+              onClick={() => handlePlayClick()}
               className="group/thumb relative shrink-0 w-28 sm:w-32 aspect-video rounded-[14px] overflow-hidden bg-white/[0.06] border border-white/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
               title={`Watch Episode ${episode.episode_number}`}
             >
@@ -201,11 +160,11 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
                 }`}
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-              <span className="absolute left-1.5 top-1.5 px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur-sm border border-white/15 text-[10px] font-semibold text-white">
+              <span className="absolute left-1.5 top-1.5 px-1.5 py-0.5 rounded-md bg-black/65 border border-white/15 text-[10px] font-semibold text-white">
                 EP {epNum}
               </span>
               <span className="absolute inset-0 flex items-center justify-center opacity-85 group-hover/thumb:opacity-100 transition-opacity">
-                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-white/25 backdrop-blur-md border border-white/40 text-white shadow-lg group-hover/thumb:scale-110 transition-transform">
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-black/50 border border-white/30 text-white shadow-lg group-hover/thumb:scale-110 transition-transform">
                   <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
                 </span>
               </span>
@@ -234,7 +193,7 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
                 </span>
               )}
 
-              {episode.runtime && episode.runtime > 0 && (
+              {!!episode.runtime && episode.runtime > 0 && (
                 <span className="inline-flex items-center gap-1 text-neutral-300">
                   <Clock className="w-3.5 h-3.5 text-neutral-400" />
                   {episode.runtime}m
@@ -271,7 +230,7 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
             <div className="btn-primary inline-flex h-9 items-center p-0 gap-0">
               <button
                 type="button"
-                onClick={() => handlePlayClick("primary")}
+                onClick={() => handlePlayClick()}
                 onMouseEnter={warmPrimaryStream}
                 onFocus={warmPrimaryStream}
                 className="flex h-full items-center gap-1.5 pl-3.5 pr-3 text-neutral-950 text-xs sm:text-sm font-semibold rounded-l-full hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
@@ -307,7 +266,7 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
                   <div className="text-[10px] text-white/45 px-2.5 py-1.5 font-semibold uppercase tracking-wider">
                     Select Server
                   </div>
-                  {SOURCE_OPTIONS.map((src) => (
+                  {STREAM_SERVERS.map((src) => (
                     <button
                       type="button"
                       key={src.key}
@@ -344,6 +303,16 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
               }`}
             />
           </button>
+
+          <button
+            type="button"
+            onClick={handleShare}
+            className="btn-glass hidden h-9 w-9 p-0 sm:inline-flex"
+            aria-label={`Share episode ${episode.episode_number}`}
+            title="Share episode"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
@@ -368,6 +337,16 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
                   No episode summary available yet.
                 </p>
               )}
+
+              {/* The button row above has no room for this on phones */}
+              <button
+                type="button"
+                onClick={handleShare}
+                className="btn-glass h-9 px-3.5 text-xs sm:hidden"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Share episode
+              </button>
 
               <div className="space-y-2.5">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">

@@ -1,167 +1,136 @@
-interface Env {
-  ASSETS: {
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
-  };
-  TMDB_API_KEY?: string;
-  VITE_TMDB_API_KEY?: string;
+import { imageUrl, PagesContext, renderPage, shorten, tmdb } from "../../_shared/page";
+
+interface Person {
+  id: number;
+  name: string;
+  job?: string;
 }
 
-interface PagesContext {
-  request: Request;
-  env: Env;
-  params: {
-    type?: string;
-    id?: string;
-  };
-}
-
-interface TmdbMetaPayload {
+interface Details {
   title?: string;
   name?: string;
   overview?: string;
   backdrop_path?: string | null;
   poster_path?: string | null;
-  images?: {
-    backdrops?: Array<{ file_path?: string; vote_average?: number }>;
-  };
+  vote_average?: number;
+  release_date?: string;
+  first_air_date?: string;
+  runtime?: number;
+  number_of_seasons?: number;
+  number_of_episodes?: number;
+  genres?: { name: string }[];
+  created_by?: Person[];
+  credits?: { cast: Person[]; crew: Person[] };
+  external_ids?: { imdb_id?: string | null };
 }
 
-class MetaAttributeRewriter {
-  constructor(
-    private readonly attrName: string,
-    private readonly valuesByAttr: Record<string, string>,
-    private readonly targetAttr: string = "content"
-  ) {}
-
-  element(element: {
-    getAttribute: (name: string) => string | null;
-    setAttribute: (name: string, value: string) => void;
-  }) {
-    const key = element.getAttribute(this.attrName);
-    if (key && this.valuesByAttr[key]) {
-      element.setAttribute(this.targetAttr, this.valuesByAttr[key]);
-    }
-  }
+interface Part {
+  name?: string;
+  overview?: string;
+  still_path?: string | null;
 }
 
-class TitleTextRewriter {
-  constructor(private readonly title: string) {}
+const numberParam = (value: string | null) =>
+  value && /^\d{1,4}$/.test(value) ? Number(value) : null;
 
-  element(element: { setInnerContent: (content: string) => void }) {
-    element.setInnerContent(this.title);
-  }
-}
+export function onRequestGet(context: PagesContext): Promise<Response> {
+  const { origin, searchParams } = new URL(context.request.url);
+  const { type, id } = context.params;
 
-function buildDescription(overview?: string, fallbackTitle?: string): string {
-  const clean = (overview || "").trim();
-  if (!clean) {
-    return `Watch ${fallbackTitle || "this title"} on MovieZone — discover trailers, episode guides, and streaming options.`;
-  }
-  return clean.length > 160 ? `${clean.slice(0, 157).trimEnd()}...` : clean;
-}
+  return renderPage(context, async () => {
+    if ((type !== "movie" && type !== "tv") || !/^\d+$/.test(id ?? "")) return null;
 
-export async function onRequestGet(context: PagesContext): Promise<Response> {
-  const { request, env, params } = context;
-  const url = new URL(request.url);
-  const type = params.type === "tv" || params.type === "movie" ? params.type : null;
-  const id = params.id && /^\d+$/.test(params.id) ? params.id : null;
+    const season = type === "tv" ? numberParam(searchParams.get("season")) : null;
+    const episode = season ? numberParam(searchParams.get("episode")) : null;
 
-  // Serve static SPA shell via Cloudflare ASSETS
-  const assetResponse = await env.ASSETS.fetch(new URL("/index.html", url.origin));
-  if (!type || !id) {
-    return assetResponse;
-  }
+    const [details, part] = await Promise.all([
+      tmdb<Details>(context, `/${type}/${id}`, {
+        append_to_response: "credits,external_ids",
+      }),
+      season
+        ? tmdb<Part>(
+            context,
+            `/tv/${id}/season/${season}${episode ? `/episode/${episode}` : ""}`
+          ).catch(() => null) // a wrong episode number still previews the show
+        : null,
+    ]);
 
-  const apiKey = env.TMDB_API_KEY || env.VITE_TMDB_API_KEY;
-  if (!apiKey) {
-    return assetResponse;
-  }
+    const name = details.title || details.name;
+    if (!name) return null;
 
-  try {
-    const tmdbRes = await fetch(
-      `https://api.themoviedb.org/3/${type}/${id}?api_key=${encodeURIComponent(
-        apiKey
-      )}&append_to_response=images`,
-      { headers: { Accept: "application/json" } }
-    );
+    const isTv = type === "tv";
+    const date = details.release_date || details.first_air_date;
+    const genres = (details.genres ?? []).map((genre) => genre.name);
+    const path = `/info/${type}/${id}`;
 
-    if (!tmdbRes.ok) {
-      return assetResponse;
+    let heading = `${name}${date ? ` (${date.slice(0, 4)})` : ""}`;
+    let sharePath = path;
+    if (part && season) {
+      heading = episode
+        ? `${name} S${season} E${episode}${part.name ? `: ${part.name}` : ""}`
+        : `${name}: Season ${season}`;
+      sharePath += `?season=${season}${episode ? `&episode=${episode}` : ""}`;
     }
 
-    const data = (await tmdbRes.json()) as TmdbMetaPayload;
-    const rawTitle = type === "tv" ? data.name : data.title;
-    if (!rawTitle) {
-      return assetResponse;
-    }
+    const facts = [
+      details.vote_average ? `★ ${details.vote_average.toFixed(1)}` : "",
+      isTv ? "TV series" : "Movie",
+      genres.slice(0, 2).join(", "),
+    ].filter(Boolean);
+    const overview =
+      part?.overview || details.overview || `Watch ${name} on MovieZone.`;
 
-    const pageTitle = `${rawTitle} ${
-      type === "tv" ? "(TV Series)" : "(Movie)"
-    } - MovieZone`;
-    const description = buildDescription(data.overview, rawTitle);
-
-    let backdropPath = data.backdrop_path || null;
-    if (!backdropPath && data.images?.backdrops?.length) {
-      const sorted = [...data.images.backdrops].sort(
-        (a, b) => (b.vote_average || 0) - (a.vote_average || 0)
-      );
-      backdropPath = sorted[0]?.file_path || null;
-    }
-
-    // Use w1280 (~200-400KB) so WhatsApp/Facebook/Discord/X never drop oversized images
-    const ogImage = backdropPath
-      ? `https://image.tmdb.org/t/p/w1280${backdropPath}`
-      : data.poster_path
-      ? `https://image.tmdb.org/t/p/w780${data.poster_path}`
-      : `${url.origin}/movie-zone.png`;
-
-    const canonicalUrl = `${url.origin}/info/${type}/${id}`;
-
-    // HTMLRewriter is available globally in Cloudflare Pages / Workers runtime
-    const RewriterCtor = (
-      globalThis as unknown as {
-        HTMLRewriter?: new () => {
-          on: (selector: string, handler: object) => unknown;
-          transform: (response: Response) => Response;
-        };
-      }
-    ).HTMLRewriter;
-
-    if (!RewriterCtor) {
-      return assetResponse;
-    }
-
-    const rewriter = new RewriterCtor();
-    rewriter.on("title", new TitleTextRewriter(pageTitle));
-    rewriter.on(
-      "meta[name]",
-      new MetaAttributeRewriter("name", {
-        description,
-        "twitter:title": pageTitle,
-        "twitter:description": description,
-        "twitter:image": ogImage,
-      })
-    );
-    rewriter.on(
-      "meta[property]",
-      new MetaAttributeRewriter("property", {
-        "og:title": pageTitle,
-        "og:description": description,
-        "og:image": ogImage,
-        "og:image:secure_url": ogImage,
-        "og:url": canonicalUrl,
-        "og:type": type === "tv" ? "video.tv_show" : "video.movie",
-      })
-    );
-
-    const rewritten = rewriter.transform(assetResponse);
-    const headers = new Headers(rewritten.headers);
-    headers.set("Cache-Control", "public, max-age=1800");
-    return new Response(rewritten.body, {
-      status: rewritten.status,
-      headers,
+    const toPerson = (person: Person) => ({
+      "@type": "Person",
+      name: person.name,
+      url: `${origin}/person/${person.id}`,
     });
-  } catch {
-    return assetResponse;
-  }
+    const makers = isTv
+      ? details.created_by ?? []
+      : (details.credits?.crew ?? []).filter(({ job }) => job === "Director");
+
+    return {
+      title: `${heading} - MovieZone`,
+      description: shorten(`${facts.join(" · ")} — ${overview}`),
+      image:
+        imageUrl(part?.still_path) ||
+        imageUrl(details.backdrop_path) ||
+        imageUrl(details.poster_path, "w780"),
+      path: sharePath,
+      canonicalPath: path,
+      type: isTv ? "video.tv_show" : "video.movie",
+      jsonLd: [
+        {
+          "@type": isTv ? "TVSeries" : "Movie",
+          name,
+          url: origin + path,
+          description: details.overview || undefined,
+          image: imageUrl(details.poster_path, "w780") || undefined,
+          genre: genres,
+          [isTv ? "startDate" : "datePublished"]: date || undefined,
+          duration: details.runtime ? `PT${details.runtime}M` : undefined,
+          numberOfSeasons: details.number_of_seasons,
+          numberOfEpisodes: details.number_of_episodes,
+          [isTv ? "creator" : "director"]: makers.map(toPerson),
+          actor: (details.credits?.cast ?? []).slice(0, 5).map(toPerson),
+          sameAs: details.external_ids?.imdb_id
+            ? `https://www.imdb.com/title/${details.external_ids.imdb_id}/`
+            : undefined,
+          // No aggregateRating: Google forbids ratings collected by other sites (TMDB)
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            {
+              "@type": "ListItem",
+              position: 1,
+              name: isTv ? "TV Series" : "Movies",
+              item: `${origin}/${isTv ? "tv" : "movies"}`,
+            },
+            { "@type": "ListItem", position: 2, name },
+          ],
+        },
+      ],
+    };
+  });
 }

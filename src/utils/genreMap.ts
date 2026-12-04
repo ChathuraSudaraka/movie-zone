@@ -16,7 +16,16 @@ export const genreMap: { [key: number]: string } = {
   878: 'Science Fiction',
   53: 'Thriller',
   10752: 'War',
-  37: 'Western'
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10762: 'Kids',
+  10763: 'News',
+  10764: 'Reality',
+  10765: 'Sci-Fi & Fantasy',
+  10766: 'Soap',
+  10767: 'Talk',
+  10768: 'War & Politics',
+  10770: 'TV Movie'
 };
 
 export const getGenreName = (id: number): string => {

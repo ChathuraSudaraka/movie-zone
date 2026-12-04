@@ -12,12 +12,14 @@ import { Clapperboard, Share2, Star } from "lucide-react";
 import { Movie } from "../../types/movie";
 import { OpenModalOptions } from "../../context/VideoModalContext";
 import { preconnectOrigin } from "../../utils/streamPreconnect";
+import { STREAM_SERVERS } from "../../utils/streamSources";
 
 interface InfoActionsProps {
   trailer: string | null;
   openModal: (url: string, options?: OpenModalOptions) => void;
   content: Movie;
   handleWatch: () => void;
+  watchLabel: string;
   handlePlayClick?: (source?: string) => void;
   isInMyList: boolean;
   isUpdatingList?: boolean;
@@ -32,6 +34,7 @@ const InfoActions: React.FC<InfoActionsProps> = ({
   openModal,
   content,
   handleWatch,
+  watchLabel,
   handlePlayClick,
   isInMyList,
   isUpdatingList = false,
@@ -42,19 +45,6 @@ const InfoActions: React.FC<InfoActionsProps> = ({
 }) => {
   const [showSourceDropdown, setShowSourceDropdown] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-
-  const videoSources = [
-    {
-      key: "primary",
-      name: "VidSrc.to (Primary)",
-      description: "Best quality",
-    },
-    { key: "secondary", name: "VidSrc.cc", description: "Alternative source" },
-    { key: "tertiary", name: "EmbedSu", description: "Backup source" },
-    { key: "quaternary", name: "MovieLair", description: "Movie streaming" },
-    { key: "fifth", name: "VidLink.pro", description: "Additional source" },
-    { key: "fallback", name: "SmashyStream", description: "Fallback source" },
-  ];
 
   const handleSourceSelect = (sourceKey: string) => {
     if (handlePlayClick) {
@@ -93,19 +83,15 @@ const InfoActions: React.FC<InfoActionsProps> = ({
           <button
             onClick={handleWatch}
             onMouseEnter={() => {
-              preconnectOrigin("https://vidsrc.to");
-              preconnectOrigin("https://vidsrc.cc");
+              preconnectOrigin(STREAM_SERVERS[0].baseUrl);
             }}
             onFocus={() => {
-              preconnectOrigin("https://vidsrc.to");
-              preconnectOrigin("https://vidsrc.cc");
+              preconnectOrigin(STREAM_SERVERS[0].baseUrl);
             }}
             className="flex h-full items-center gap-2 pl-5 pr-4 sm:pl-6 sm:pr-4 text-neutral-950 font-semibold transition-opacity hover:opacity-80 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded-l-full"
           >
             <Clapperboard className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
-            <span className="text-sm sm:text-base">
-              Watch {content.media_type === "movie" ? "Movie" : "Show"}
-            </span>
+            <span className="text-sm sm:text-base">{watchLabel}</span>
           </button>
           <span className="h-5 w-px bg-black/15" />
           <button
@@ -136,7 +122,7 @@ const InfoActions: React.FC<InfoActionsProps> = ({
                 <div className="text-[11px] text-white/45 px-3 py-2 font-semibold uppercase tracking-wider">
                   Select Video Source
                 </div>
-                {videoSources.map((source) => (
+                {STREAM_SERVERS.map((source) => (
                   <button
                     key={source.key}
                     onClick={() => handleSourceSelect(source.key)}

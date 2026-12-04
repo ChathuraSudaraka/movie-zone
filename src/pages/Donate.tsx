@@ -420,7 +420,7 @@ function Donate() {
               className="space-y-8"
             >
               {/* Tier & Custom Amount Container */}
-              <section className="liquid-glass rounded-[28px] p-5 sm:p-8 space-y-7">
+              <section className="glass-panel rounded-[28px] p-5 sm:p-8 space-y-7">
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-5 border-b border-white/10">
                   <div>
                     <h2 className="font-display text-xl sm:text-2xl font-semibold text-white">
@@ -540,7 +540,7 @@ function Donate() {
               </section>
 
               {/* Why Your Support Matters */}
-              <section className="liquid-glass rounded-[28px] p-5 sm:p-8">
+              <section className="glass-panel rounded-[28px] p-5 sm:p-8">
                 <div className="text-center max-w-xl mx-auto mb-6">
                   <h3 className="font-display text-lg sm:text-xl font-semibold text-white">
                     Where your support goes
@@ -602,7 +602,7 @@ function Donate() {
               transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
               className="max-w-xl mx-auto"
             >
-              <section className="liquid-glass liquid-glass-strong rounded-[28px] p-5 sm:p-8 space-y-6">
+              <section className="glass-panel rounded-[28px] p-5 sm:p-8 space-y-6">
                 {/* Top Summary Strip */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-white/10">
                   <button

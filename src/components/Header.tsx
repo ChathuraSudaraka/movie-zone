@@ -9,9 +9,11 @@ import {
 import { tmdbImage } from "@/utils/requests";
 import { Movie } from "../types/movie";
 import { MobileDock } from "./MobileDock";
+import RecentSearches from "./RecentSearches";
 
 interface SearchResult extends Movie {
-  media_type: "movie" | "tv" | string;
+  media_type: "movie" | "tv" | "person" | string;
+  profile_path?: string | null;
 }
 
 interface CompanySuggestion {
@@ -62,6 +64,7 @@ function Header() {
     { name: "TV Shows", href: "/tv" },
     { name: "Movies", href: "/movies" },
     // { name: 'New & Popular', href: '/new' },
+    { name: "Coming Soon", href: "/upcoming" },
     { name: "My List", href: "/my-list" },
     // { name: "Blog", href: "/blog" },
     { name: "Donate", href: "/donate" },
@@ -158,8 +161,7 @@ function Header() {
 
       const filteredSuggestions = (data.results || []).filter(
         (item: SearchResult) =>
-          (item.media_type === "movie" || item.media_type === "tv") &&
-          (item.backdrop_path || item.poster_path)
+          item.backdrop_path || item.poster_path || item.profile_path
       );
       setSuggestions(filteredSuggestions);
     } catch (error) {
@@ -332,10 +334,8 @@ function Header() {
     }
   };
 
-  const handleSuggestionClick = (suggestion: SearchResult) => {
-    const type =
-      suggestion.media_type || (suggestion.first_air_date ? "tv" : "movie");
-    navigate(`/info/${type}/${suggestion.id}`);
+  const handleSuggestionClick = ({ media_type, id }: SearchResult) => {
+    navigate(media_type === "person" ? `/person/${id}` : `/info/${media_type}/${id}`);
     closeSearch();
   };
 
@@ -488,6 +488,8 @@ function Header() {
               </div>
             </form>
 
+            {!searchTerm && <RecentSearches onSelect={closeSearch} />}
+
             {showSuggestions &&
               (companySuggestions.length > 0 || suggestions.length > 0) && (
                 <motion.div
@@ -524,7 +526,7 @@ function Header() {
                         <div className="flex flex-col gap-1">
                           {suggestions.map((suggestion) => (
                             <div
-                              key={suggestion.id}
+                              key={`${suggestion.media_type}-${suggestion.id}`}
                               className="flex items-center gap-3 p-2 hover:bg-white/5 cursor-pointer rounded-xl transition-colors"
                               onClick={() => handleSuggestionClick(suggestion)}
                             >
@@ -533,13 +535,14 @@ function Header() {
                                 <img
                                   src={tmdbImage(
                                     suggestion.backdrop_path ||
-                                      suggestion.poster_path,
+                                      suggestion.poster_path ||
+                                      suggestion.profile_path,
                                     "w300"
                                   )}
                                   loading="lazy"
                                   decoding="async"
                                   alt={suggestion.title || suggestion.name}
-                                  className="h-12 w-20 object-cover rounded-xl absolute inset-0 transition-opacity duration-300"
+                                  className="h-12 w-20 object-cover object-[50%_25%] rounded-xl absolute inset-0 transition-opacity duration-300"
                                   onLoad={(e) => {
                                     const target = e.target as HTMLImageElement;
                                     target.style.opacity = "1";
@@ -553,10 +556,9 @@ function Header() {
                                 </p>
                                 <div className="flex items-center gap-2 text-xs md:text-sm text-neutral-400">
                                   <span>
-                                    {suggestion.media_type
-                                      .charAt(0)
-                                      .toUpperCase() +
-                                      suggestion.media_type.slice(1)}
+                                    {{ movie: "Movie", tv: "TV Show", person: "Person" }[
+                                      suggestion.media_type
+                                    ] ?? ""}
                                   </span>
                                   {(suggestion.release_date ||
                                     suggestion.first_air_date) && (

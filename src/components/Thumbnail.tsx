@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { posterSrcSet, tmdbImage } from "../utils/requests";
 import { FaPlay } from "react-icons/fa";
@@ -35,6 +35,8 @@ function Thumbnail({ movie, viewMode }: Props) {
   const [isHovered, setIsHovered] = useState(false);
   const [imgError, setImgError] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [isNearViewport, setIsNearViewport] = useState(false);
+  const listCardRef = useRef<HTMLDivElement>(null);
   const [runtime, setRuntime] = useState<number | null>(
     cachedMeta?.runtime ?? null
   );
@@ -48,8 +50,24 @@ function Thumbnail({ movie, viewMode }: Props) {
     return new Date(date).getFullYear().toString();
   };
 
+  // List cards each need a detail request, so wait until the card is close to view
   useEffect(() => {
-    if (viewMode !== "list" || !movie.id) return;
+    if (!listCardRef.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "300px 0px" }
+    );
+    observer.observe(listCardRef.current);
+    return () => observer.disconnect();
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (viewMode !== "list" || !isNearViewport || !movie.id) return;
 
     const cached = runtimeCache.get(cacheKey);
     if (cached) {
@@ -137,11 +155,10 @@ function Thumbnail({ movie, viewMode }: Props) {
         activeEntry.controller.abort();
       }
     };
-  }, [cacheKey, mediaType, movie.id, viewMode]);
+  }, [cacheKey, isNearViewport, mediaType, movie.id, viewMode]);
 
   const handleClick = () => {
     navigate(`/info/${mediaType}/${movie.id}`);
-    window.scrollTo(0, 0);
   };
 
   const title = movie.title || movie.name || "Untitled";
@@ -158,9 +175,10 @@ function Thumbnail({ movie, viewMode }: Props) {
   if (viewMode === "list") {
     return (
       <div
+        ref={listCardRef}
         onClick={handleClick}
         className="group relative cursor-pointer rounded-[24px] overflow-hidden transition-transform duration-300 ease-ios
-                   glass-chip shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_12px_32px_-12px_rgba(0,0,0,0.75)]
+                   glass-chip
                    hover:border-white/30 hover:-translate-y-0.5"
       >
         <div className="flex flex-col sm:flex-row gap-4 sm:gap-6 p-4">
@@ -169,7 +187,7 @@ function Thumbnail({ movie, viewMode }: Props) {
             className="relative h-[300px] sm:h-[200px] w-full sm:w-[140px]
                        rounded-[18px] overflow-hidden sm:flex-shrink-0 ring-1 ring-white/15
                        after:content-[''] after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]
-                       after:shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]"
+                       after:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
           >
             <img
               src={imageUrl}
@@ -266,11 +284,11 @@ function Thumbnail({ movie, viewMode }: Props) {
     <div
       className="group relative cursor-pointer transition-transform duration-300 ease-ios
                  aspect-[2/3] w-full overflow-hidden rounded-[20px] bg-ink-900
-                 ring-1 ring-white/[0.16] shadow-[0_10px_24px_-12px_rgba(0,0,0,0.75)]
+                 ring-1 ring-white/10 shadow-[0_10px_24px_-12px_rgba(0,0,0,0.75)]
                  after:content-[''] after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit]
-                 after:shadow-[inset_0_1px_0_rgba(255,255,255,0.34),inset_0_0_0_1px_rgba(255,255,255,0.12)]
+                 after:shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]
                  [@media(hover:hover)]:hover:z-20 [@media(hover:hover)]:hover:-translate-y-1.5 [@media(hover:hover)]:hover:scale-[1.03]
-                 [@media(hover:hover)]:hover:ring-white/40 [@media(hover:hover)]:hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.85)]"
+                 [@media(hover:hover)]:hover:ring-white/25 [@media(hover:hover)]:hover:shadow-[0_20px_44px_-12px_rgba(0,0,0,0.85)]"
       onMouseEnter={() => {
         if (CAN_HOVER) {
           setIsHovered(true);
@@ -305,7 +323,7 @@ function Thumbnail({ movie, viewMode }: Props) {
 
       {/* Rating badge (lightweight glass chip — zero backdrop-filter lag in grids) */}
       {movie.vote_average > 0 && (
-        <div className="glass-chip absolute right-2.5 top-2.5 z-20 flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-tight text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_12px_rgba(0,0,0,0.5)]">
+        <div className="glass-chip absolute right-2.5 top-2.5 z-20 flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-tight text-white">
           <BsStarFill className="h-2.5 w-2.5 text-amber-400" />
           {movie.vote_average.toFixed(1)}
         </div>

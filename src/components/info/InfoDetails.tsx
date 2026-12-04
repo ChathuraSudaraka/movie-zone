@@ -1,4 +1,5 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { Movie } from "../../types/movie";
 
 interface InfoDetailsProps {
@@ -6,10 +7,14 @@ interface InfoDetailsProps {
 }
 
 export const InfoDetails: React.FC<InfoDetailsProps> = React.memo(({ content }) => {
+  const directors =
+    content.credits?.crew.filter(({ job }) => job === "Director") ?? [];
+  const makers = content.created_by?.length ? content.created_by : directors;
+
   return (
     <section className="row-perf grid grid-cols-1 md:grid-cols-2 gap-6">
       {/* Details Card */}
-      <div className="liquid-glass rounded-[28px] p-6 sm:p-7 text-white space-y-5">
+      <div className="glass-panel rounded-[28px] p-6 sm:p-7 text-white space-y-5">
         <h3 className="font-display text-lg font-semibold text-white">About</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
           {content.release_date && (
@@ -24,7 +29,7 @@ export const InfoDetails: React.FC<InfoDetailsProps> = React.memo(({ content }) 
               </div>
             </div>
           )}
-          {content.runtime && content.runtime > 0 && (
+          {!!content.runtime && content.runtime > 0 && (
             <div className="glass-chip rounded-2xl p-3.5">
               <div className="text-neutral-400 text-xs mb-1">Runtime</div>
               <div className="font-medium text-white">
@@ -44,6 +49,24 @@ export const InfoDetails: React.FC<InfoDetailsProps> = React.memo(({ content }) 
             </div>
           )}
         </div>
+        {makers.length > 0 && (
+          <div>
+            <div className="text-neutral-400 text-xs mb-2">
+              {content.created_by?.length ? "Created by" : "Directed by"}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {makers.map(({ id, name }) => (
+                <Link
+                  key={id}
+                  to={`/person/${id}`}
+                  className="glass-chip px-3.5 py-1 rounded-full text-xs sm:text-sm font-medium text-neutral-200 hover:text-white hover:border-white/30"
+                >
+                  {name}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
         {content.genres && content.genres.length > 0 && (
           <div>
             <div className="text-neutral-400 text-xs mb-2">Genres</div>
@@ -64,7 +87,7 @@ export const InfoDetails: React.FC<InfoDetailsProps> = React.memo(({ content }) 
       {/* Production Companies Card */}
       {content.production_companies &&
         content.production_companies.length > 0 && (
-          <div className="liquid-glass rounded-[28px] p-6 sm:p-7 text-white">
+          <div className="glass-panel rounded-[28px] p-6 sm:p-7 text-white">
             <h3 className="font-display text-lg font-semibold mb-5">Production</h3>
             <div className="flex flex-wrap gap-3">
               {content.production_companies.map((company) => (

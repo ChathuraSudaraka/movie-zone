@@ -1,13 +1,17 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 
-const HISTORY_KEY = 'moviezone_watch_history';
+// v2: the first version also stored titles that were only opened, never played
+const HISTORY_KEY = 'moviezone_watch_history_v2';
 
-interface WatchItem {
+export interface WatchItem {
   id: string;
   title: string;
   posterPath: string;
   mediaType: 'movie' | 'tv';
   watchedAt: string;
+  /** The last episode played, TV only. */
+  season?: number;
+  episode?: number;
 }
 
 let cachedHistory: WatchItem[] | null = null;
@@ -37,29 +41,44 @@ if (typeof window !== 'undefined') {
   });
 }
 
-export async function addToWatchHistory(item: {
+function saveHistory(history: WatchItem[]) {
+  cachedHistory = history;
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+  } catch {
+    // Ignore storage errors
+  }
+  notifyHistoryListeners();
+}
+
+// Movie and TV ids overlap on TMDB, so both fields identify a title
+const isSameTitle = (a: WatchItem, b: Pick<WatchItem, 'id' | 'mediaType'>) =>
+  a.id === b.id && a.mediaType === b.mediaType;
+
+export function addToWatchHistory(item: {
   id: number;
   title: string;
   poster_path: string;
   media_type: 'movie' | 'tv';
-}): Promise<void> {
+  season?: number;
+  episode?: number;
+}) {
   const entry: WatchItem = {
     id: String(item.id),
     title: item.title,
     posterPath: item.poster_path,
     mediaType: item.media_type,
     watchedAt: new Date().toISOString(),
+    season: item.season,
+    episode: item.episode,
   };
-  const history = getHistory().filter((h) => h.id !== entry.id);
-  history.unshift(entry);
-  const trimmed = history.slice(0, 100);
-  cachedHistory = trimmed;
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(trimmed));
-  } catch {
-    // Ignore storage errors
-  }
-  notifyHistoryListeners();
+  saveHistory(
+    [entry, ...getHistory().filter((h) => !isSameTitle(h, entry))].slice(0, 100)
+  );
+}
+
+export function removeFromWatchHistory(item: WatchItem) {
+  saveHistory(getHistory().filter((h) => !isSameTitle(h, item)));
 }
 
 export function useWatchHistory() {
@@ -73,15 +92,5 @@ export function useWatchHistory() {
     };
   }, []);
 
-  const clearHistory = useCallback(() => {
-    cachedHistory = [];
-    try {
-      localStorage.removeItem(HISTORY_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-    notifyHistoryListeners();
-  }, []);
-
-  return { watchHistory, loading: false, addToWatchHistory, clearHistory };
+  return { watchHistory, addToWatchHistory };
 }

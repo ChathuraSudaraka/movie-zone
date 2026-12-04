@@ -77,4 +77,6 @@ export interface Movie {
   number_of_seasons?: number;
   number_of_episodes?: number;
   seasons?: TMDBSeason[];
+  created_by?: { id: number; name: string }[];
+  belongs_to_collection?: { id: number; name: string } | null;
 }

@@ -10,12 +10,11 @@
     --glass-tint-strong: rgba(14, 14, 19, 0.84);
     --glass-border: rgba(255, 255, 255, 0.14);
     --glass-blur: 18px;
-    --glass-inner-highlight: inset 0 1px 0.5px rgba(255, 255, 255, 0.38),
-      inset 0 0 10px rgba(255, 255, 255, 0.08);
+    --glass-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     --glass-low-ram-surface: linear-gradient(
       165deg,
-      rgba(255, 255, 255, 0.14) 0%,
-      rgba(34, 34, 42, 0.88) 42%,
+      rgba(255, 255, 255, 0.07) 0%,
+      rgba(26, 26, 33, 0.88) 42%,
       rgba(16, 16, 22, 0.94) 100%
     );
     --mx: 50%;
@@ -75,9 +74,9 @@
     background:
       linear-gradient(
         180deg,
-        rgba(255, 255, 255, 0.11) 0%,
-        rgba(255, 255, 255, 0.025) 44%,
-        rgba(0, 0, 0, 0.32) 100%
+        rgba(255, 255, 255, 0.06) 0%,
+        rgba(255, 255, 255, 0.015) 44%,
+        rgba(0, 0, 0, 0.18) 100%
       ),
       hsl(240 10% 10% / var(--frost, 0.76));
   }
@@ -88,12 +87,10 @@
   .effect {
     -webkit-backdrop-filter: blur(var(--glass-blur)) brightness(0.92) saturate(var(--saturation, 1.35));
     backdrop-filter: blur(var(--glass-blur)) brightness(0.92) saturate(var(--saturation, 1.35));
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow:
       var(--glass-inner-highlight),
-      inset 0 -1px 2px rgba(0, 0, 0, 0.35),
-      0 8px 28px -6px rgba(0, 0, 0, 0.55),
-      0 2px 10px rgba(0, 0, 0, 0.32);
+      0 8px 24px -8px rgba(0, 0, 0, 0.5);
   }
 
   /* Soft glossy highlight + subtle pointer sheen */
@@ -110,15 +107,13 @@
     background:
       radial-gradient(
         150px circle at var(--mx) var(--my),
-        rgba(255, 255, 255, 0.12),
+        rgba(255, 255, 255, 0.07),
         transparent 72%
       ),
       linear-gradient(
         135deg,
-        rgba(255, 255, 255, 0.11) 0%,
-        rgba(255, 255, 255, 0.015) 36%,
-        rgba(0, 0, 0, 0) 66%,
-        rgba(255, 255, 255, 0.04) 100%
+        rgba(255, 255, 255, 0.05) 0%,
+        transparent 40%
       );
     opacity: 0.92;
     transition: opacity 0.35s ease;
@@ -140,11 +135,11 @@
     pointer-events: none;
     background: linear-gradient(
       142deg,
-      rgba(255, 255, 255, 0.54) 0%,
-      rgba(255, 255, 255, 0.20) 18%,
-      rgba(255, 255, 255, 0.035) 46%,
-      rgba(255, 255, 255, 0.08) 74%,
-      rgba(255, 255, 255, 0.32) 100%
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.09) 18%,
+      rgba(255, 255, 255, 0.02) 46%,
+      rgba(255, 255, 255, 0.04) 74%,
+      rgba(255, 255, 255, 0.14) 100%
     );
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
@@ -171,22 +166,44 @@
   }
 
   /*
-   * Hardware-accelerated curved-bezel optical lens (Pill & Orb presets).
+   * Curved-bezel lens (Pill & Orb presets). No backdrop-filter of its own: lenses sit on
+   * flat dark tracks, and buttons over artwork already get blur from .liquid-glass / .btn-glass.
    */
   .liquid-refract,
   .liquid-refract-orb {
-    -webkit-backdrop-filter: blur(16px) brightness(0.96) saturate(var(--saturation, 1.35));
-    backdrop-filter: blur(16px) brightness(0.96) saturate(var(--saturation, 1.35));
     box-shadow:
       var(--glass-inner-highlight),
-      0 6px 20px -4px rgba(0, 0, 0, 0.48);
+      0 4px 14px -4px rgba(0, 0, 0, 0.4);
+  }
+
+  /*
+   * Large in-flow panels (downloads, about, filters). Only the dark page background is
+   * behind them, so a translucent tint looks the same as a blur without the GPU cost.
+   */
+  .glass-panel {
+    position: relative;
+    isolation: isolate;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.015) 320px), rgba(12, 12, 16, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: var(--glass-inner-highlight);
+  }
+
+  .glass-panel .btn-glass {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   /* Lightweight dark frosted chip for resting cards (zero backdrop-filter lag in grids) */
   .glass-chip {
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.22)), rgba(10, 10, 13, 0.8);
-    border: 1px solid rgba(226, 230, 238, 0.13);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 20px -6px rgba(0, 0, 0, 0.7);
+    background: rgba(14, 14, 18, 0.78);
+    border: 1px solid rgba(226, 230, 238, 0.09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  /* Chips nested in a panel read as a quiet inset, not a second sheet of glass */
+  :where(.glass-panel) .glass-chip {
+    background: rgba(255, 255, 255, 0.03);
+    box-shadow: none;
   }
 
   /* Lazy row painting for locked 60-120fps scrolling */

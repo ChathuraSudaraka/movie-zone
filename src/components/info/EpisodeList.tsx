@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { SlidersHorizontal, Info, Loader2 } from "lucide-react";
 import EpisodeItem from "./EpisodeItem";
@@ -15,10 +16,12 @@ interface EpisodeListProps {
   torrents: { [key: string]: TorrentInfo[] };
   selectedQuality: string;
   setSelectedQuality: (quality: string) => void;
-  currentPage: number;
+  /** null opens the page that contains the active episode. */
+  currentPage: number | null;
   setCurrentPage: (page: number) => void;
   itemsPerPage: number;
-  imdbId?: string;
+  activeEpisode: number;
+  showTitle: string;
   tmdbId?: string;
   loadingTorrents?: number[];
   isFetchingTorrents?: boolean;
@@ -43,25 +46,30 @@ const EpisodeList = React.memo(
     torrents,
     selectedQuality,
     setSelectedQuality,
-    currentPage,
+    currentPage: requestedPage,
     setCurrentPage,
     itemsPerPage,
-    imdbId,
+    activeEpisode,
+    showTitle,
     tmdbId,
     loadingTorrents = [],
     isFetchingTorrents = false,
   }: EpisodeListProps) => {
-    const prevSeasonRef = useRef(selectedSeason);
+    const activeRef = useRef<HTMLDivElement>(null);
+    const [searchParams] = useSearchParams();
+    const linkedEpisode = searchParams.get("episode");
     const reduceMotion = isLowRamOrReducedMotion();
 
+    // Searched rather than divided: some seasons don't number from 1
+    const activeIndex = episodes.findIndex(
+      (episode) => episode.episode_number === activeEpisode
+    );
+    const currentPage =
+      requestedPage ?? Math.floor(Math.max(0, activeIndex) / itemsPerPage) + 1;
+
     useEffect(() => {
-      if (prevSeasonRef.current !== selectedSeason) {
-        prevSeasonRef.current = selectedSeason;
-        if (currentPage !== 1) {
-          setCurrentPage(1);
-        }
-      }
-    }, [selectedSeason, currentPage, setCurrentPage]);
+      if (linkedEpisode) activeRef.current?.scrollIntoView({ block: "center" });
+    }, [linkedEpisode]);
 
     const currentEpisodes = useMemo(() => {
       if (!Array.isArray(episodes)) return [];
@@ -167,6 +175,9 @@ const EpisodeList = React.memo(
             {currentEpisodes.map((episode, index) => (
               <motion.div
                 key={episode.id}
+                ref={
+                  episode.episode_number === activeEpisode ? activeRef : undefined
+                }
                 initial={reduceMotion ? false : { opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{
@@ -177,13 +188,14 @@ const EpisodeList = React.memo(
               >
                 <EpisodeItem
                   episode={episode}
+                  isActive={episode.episode_number === activeEpisode}
+                  showTitle={showTitle}
                   onWatch={watchHandlers.get(episode.id) ?? NOOP}
                   torrents={
                     filteredTorrentsByEpisode[episode.episode_number] ??
                     EMPTY_TORRENTS
                   }
                   selectedQuality={selectedQuality}
-                  imdbId={imdbId}
                   tmdbId={tmdbId}
                   isLoadingTorrents={
                     isFetchingTorrents ||

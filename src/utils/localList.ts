@@ -6,11 +6,22 @@ let cachedList: Movie[] | null = null;
 let cachedIds: Set<number> | null = null;
 const listeners = new Set<() => void>();
 
+/** Drop the detail-page payload (up to ~300KB per title) that would fill the ~5MB localStorage quota. */
+function slim(movie: Movie): Movie {
+  return {
+    ...movie,
+    credits: undefined,
+    seasons: undefined,
+    videos: undefined,
+    images: undefined,
+  } as Movie;
+}
+
 function ensureCache(): Movie[] {
   if (cachedList !== null) return cachedList;
   try {
     const raw = localStorage.getItem(LIST_KEY);
-    cachedList = raw ? (JSON.parse(raw) as Movie[]) : [];
+    cachedList = raw ? (JSON.parse(raw) as Movie[]).map(slim) : [];
   } catch {
     cachedList = [];
   }
@@ -51,7 +62,7 @@ export function isInList(movieId: number): boolean {
 export function addToList(movie: Movie): void {
   const list = ensureCache();
   if (!cachedIds?.has(movie.id)) {
-    const next = [movie, ...list];
+    const next = [slim(movie), ...list];
     cachedList = next;
     cachedIds?.add(movie.id);
     try {

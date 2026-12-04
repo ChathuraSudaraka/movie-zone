@@ -3,7 +3,11 @@ import { Movie } from "../types/movie";
 import { FaPlus } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { MovieCard } from "../components/MovieCard";
+import { Share2 } from "lucide-react";
+import toast from "react-hot-toast";
 import { getList, removeFromList } from "../utils/localList";
+import { shareLink } from "../utils/share";
+import { buildListPath, MAX_LIST_ITEMS } from "../utils/sharedList";
 
 function MyList() {
   const [myList, setMyList] = useState<Movie[]>(() => getList());
@@ -19,6 +23,23 @@ function MyList() {
   const handleRemove = (movieId: number) => {
     removeFromList(movieId);
     setMyList(getList());
+  };
+
+  const handleShare = () => {
+    if (myList.length > MAX_LIST_ITEMS) {
+      toast(`Sharing your ${MAX_LIST_ITEMS} most recent titles`);
+    }
+    shareLink(
+      "My MovieZone watchlist",
+      buildListPath(
+        myList.map((item) => ({
+          type: (item.media_type || (item.first_air_date ? "tv" : "movie")) as
+            | "movie"
+            | "tv",
+          id: item.id,
+        }))
+      )
+    );
   };
 
   if (isLoading) {
@@ -77,6 +98,14 @@ function MyList() {
             {myList.length}
           </span>
         </div>
+        <button
+          type="button"
+          onClick={handleShare}
+          className="btn-glass h-10 px-4 text-sm"
+        >
+          <Share2 className="h-4 w-4" />
+          Share list
+        </button>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">

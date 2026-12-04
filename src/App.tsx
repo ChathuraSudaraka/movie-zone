@@ -1,5 +1,5 @@
-import { lazy, Suspense } from "react";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { lazy, Suspense, useLayoutEffect } from "react";
+import { Routes, Route, useLocation, useNavigationType } from "react-router-dom";
 import { motion } from "framer-motion";
 import LiquidBackground from "./components/effects/LiquidBackground";
 import { HelmetProvider } from "react-helmet-async";
@@ -7,11 +7,12 @@ import Header from "./components/Header";
 import Home from "./pages/Home";
 import VideoModal from "./components/common/VideoModal";
 import { VideoModalProvider } from "./context/VideoModalContext";
-import { AuthProvider } from "./context/AuthContext";
 import { Toaster, type DefaultToastOptions } from "react-hot-toast";
 
-const Movies = lazy(() => import("./pages/Movies"));
-const TVShows = lazy(() => import("./pages/TVShows"));
+const Browse = lazy(() => import("./pages/Browse"));
+const Person = lazy(() => import("./pages/Person"));
+const Upcoming = lazy(() => import("./pages/Upcoming"));
+const SharedList = lazy(() => import("./pages/SharedList"));
 const MyList = lazy(() => import("./pages/MyList"));
 const Search = lazy(() => import("./pages/Search"));
 const New = lazy(() => import("./pages/New"));
@@ -53,6 +54,13 @@ const TOAST_OPTIONS: DefaultToastOptions = {
 
 function AppContent() {
   const location = useLocation();
+  const navigationType = useNavigationType();
+
+  // New pages start at the top; back/forward keeps the browser's scroll position
+  useLayoutEffect(() => {
+    if (navigationType !== "POP") window.scrollTo(0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
 
   return (
     <div className="relative min-h-screen">
@@ -75,8 +83,8 @@ function AppContent() {
         >
           <Routes location={location}>
             <Route path="/" element={<Home />} />
-            <Route path="/movies" element={<Movies />} />
-            <Route path="/tv" element={<TVShows />} />
+            <Route path="/movies" element={<Browse type="movie" />} />
+            <Route path="/tv" element={<Browse type="tv" />} />
             <Route path="/my-list" element={<MyList />} />
             <Route path="/search" element={<Search />} />
             <Route path="/new" element={<New />} />
@@ -84,6 +92,9 @@ function AppContent() {
             <Route path="/donate" element={<Donate />} />
             <Route path="/blog" element={<Blog />} />
             <Route path="/info/:type/:id" element={<Info />} />
+            <Route path="/person/:id" element={<Person />} />
+            <Route path="/upcoming" element={<Upcoming />} />
+            <Route path="/list" element={<SharedList />} />
             <Route path="/contact" element={<Contact />} />
 
             {/* Catch-all route for 404 Not Found */}
@@ -98,12 +109,10 @@ function AppContent() {
 function App() {
   return (
     <HelmetProvider>
-      <AuthProvider>
-        <VideoModalProvider>
-          <AppContent />
-          <Toaster position="top-center" toastOptions={TOAST_OPTIONS} />
-        </VideoModalProvider>
-      </AuthProvider>
+      <VideoModalProvider>
+        <AppContent />
+        <Toaster position="top-center" toastOptions={TOAST_OPTIONS} />
+      </VideoModalProvider>
     </HelmetProvider>
   );
 }

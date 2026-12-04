@@ -1,7 +1,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Bookmark, Film, Heart, Home, Tv } from "lucide-react";
+import { Bookmark, CalendarDays, Film, Heart, Home, Tv } from "lucide-react";
 
 interface DockTab {
   id: string;
@@ -17,11 +17,15 @@ const DOCK_TABS: DockTab[] = [
   { id: "my-list", label: "My List", icon: Bookmark, href: "/my-list" },
 ];
 
+const QUICK_ACTIONS = [
+  { label: "Coming Soon", icon: CalendarDays, href: "/upcoming" },
+  { label: "Donate", icon: Heart, href: "/donate" },
+];
+
 export const MobileDock: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const isDonateActive = location.pathname === "/donate";
   const activeIndex = DOCK_TABS.findIndex(
     (tab) => tab.href === location.pathname
   );
@@ -49,7 +53,7 @@ export const MobileDock: React.FC = () => {
         {/* Subtle top iOS capsule specular reflection */}
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-9 top-0 h-px bg-gradient-to-r from-transparent via-white/55 to-transparent"
+          className="pointer-events-none absolute inset-x-9 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent"
         />
         <span
           aria-hidden="true"
@@ -62,27 +66,31 @@ export const MobileDock: React.FC = () => {
           className="pointer-events-none absolute inset-x-10 bottom-0 h-px bg-gradient-to-r from-transparent via-fuchsia-400/75 to-transparent"
         />
 
-        {/* Top Nested Capsule Quick Action (Donate) */}
-        <div className="flex justify-center mb-2">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.94 }}
-            onClick={() => navigate("/donate")}
-            className={`liquid-refract relative inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium transition-[transform,color,border-color,background-color] duration-200 border focus:outline-none ${
-              isDonateActive
-                ? "bg-gradient-to-b from-white/[0.24] via-white/[0.12] to-white/[0.06] text-white border-white/40 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.48),0_6px_18px_-4px_rgba(0,0,0,0.65)]"
-                : "bg-gradient-to-b from-white/[0.10] via-white/[0.04] to-black/35 text-white/90 border-white/20 hover:border-white/30 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.28),0_4px_14px_rgba(0,0,0,0.5)]"
-            }`}
-          >
-            <Heart
-              className={`w-3.5 h-3.5 ${
-                isDonateActive
-                  ? "text-fuchsia-200 fill-fuchsia-300/70"
-                  : "text-fuchsia-300"
-              }`}
-            />
-            <span>Donate</span>
-          </motion.button>
+        {/* Quick actions above the tabs */}
+        <div className="flex justify-center gap-2 mb-2">
+          {QUICK_ACTIONS.map(({ label, icon: Icon, href }) => {
+            const active = location.pathname === href;
+            return (
+              <motion.button
+                key={href}
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => navigate(href)}
+                className={`liquid-refract relative inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium transition-[transform,color,border-color,background-color] duration-200 border focus:outline-none ${
+                  active
+                    ? "bg-gradient-to-b from-white/[0.24] via-white/[0.12] to-white/[0.06] text-white border-white/40 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.48),0_6px_18px_-4px_rgba(0,0,0,0.65)]"
+                    : "bg-gradient-to-b from-white/[0.10] via-white/[0.04] to-black/35 text-white/90 border-white/20 hover:border-white/30 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.28),0_4px_14px_rgba(0,0,0,0.5)]"
+                }`}
+              >
+                <Icon
+                  className={`w-3.5 h-3.5 ${
+                    active ? "text-fuchsia-200 fill-fuchsia-300/30" : "text-fuchsia-300"
+                  }`}
+                />
+                <span>{label}</span>
+              </motion.button>
+            );
+          })}
         </div>
 
         {/* Bottom 4-Tab Dark Frosted Glass Pill Track */}
@@ -103,7 +111,7 @@ export const MobileDock: React.FC = () => {
                 mass: 0.75,
               }}
               style={{ width: "calc((100% - 8px) / 4)" }}
-              className="liquid-refract pointer-events-none absolute inset-y-1 left-1 rounded-[24px] bg-gradient-to-b from-white/[0.28] via-white/[0.13] to-white/[0.06] border border-white/35 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.58),inset_0_0_10px_rgba(255,255,255,0.12),0_6px_18px_-4px_rgba(0,0,0,0.68)]"
+              className="liquid-refract pointer-events-none absolute inset-y-1 left-1 rounded-[24px] bg-white/[0.12] border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_2px_8px_-2px_rgba(0,0,0,0.5)]"
             />
           )}
 
