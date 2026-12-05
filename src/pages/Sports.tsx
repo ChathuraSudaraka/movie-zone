@@ -31,6 +31,70 @@ type SportsTab = "channels" | "matches";
 
 const MATCH_FILTERS = ["All", ...FEATURED_SPORTS] as const;
 
+function TeamLogo({ name, src }: { name: string; src?: string | null }) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-white/[0.06] text-xs font-bold text-neutral-200">
+      {src && !failed ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-contain p-1"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        name.slice(0, 1).toUpperCase() || "?"
+      )}
+    </span>
+  );
+}
+
+function EventMatchup({ event }: { event: SportsEvent }) {
+  const hasScore =
+    event.intHomeScore != null && event.intAwayScore != null;
+
+  if (!event.strHomeTeam && !event.strAwayTeam) {
+    return (
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <h3 className="min-w-0 text-sm sm:text-base font-semibold leading-snug text-white">
+          {event.strEvent}
+        </h3>
+        {hasScore && (
+          <span className="shrink-0 rounded-full border border-white/20 bg-white/10 px-2.5 py-1 text-xs sm:text-sm font-bold text-white">
+            {event.intHomeScore} - {event.intAwayScore}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  const home = event.strHomeTeam || event.strEvent;
+  const away = event.strAwayTeam || "TBD";
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <TeamLogo name={home} src={event.strHomeTeamBadge} />
+        <span className="truncate text-xs sm:text-sm font-semibold text-white">
+          {home}
+        </span>
+      </div>
+      <span className="rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-xs sm:text-sm font-bold tabular-nums text-white">
+        {hasScore ? `${event.intHomeScore} - ${event.intAwayScore}` : "VS"}
+      </span>
+      <div className="flex min-w-0 items-center justify-end gap-2">
+        <span className="truncate text-right text-xs sm:text-sm font-semibold text-white">
+          {away}
+        </span>
+        <TeamLogo name={away} src={event.strAwayTeamBadge} />
+      </div>
+    </div>
+  );
+}
+
 function Sports() {
   const { openModal } = useVideoModal();
   const reduceMotion = isLowRamOrReducedMotion();
@@ -125,6 +189,10 @@ function Sports() {
     () => events.filter((e) => isLiveMatchStatus(e.strStatus)).length,
     [events]
   );
+  const liveEvents = useMemo(
+    () => events.filter((event) => isLiveMatchStatus(event.strStatus)).slice(0, 4),
+    [events]
+  );
 
   const handleWatchChannel = useCallback(
     (channel: SportsChannel) => {
@@ -208,8 +276,12 @@ function Sports() {
           initial={reduceMotion ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: [0.32, 0.72, 0, 1] }}
-          className="liquid-glass rounded-[28px] p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
+          className="liquid-glass relative isolate overflow-hidden rounded-[28px] p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5 sm:gap-6"
         >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-20 -top-28 -z-10 h-72 w-72 rounded-full bg-rose-500/10 blur-3xl"
+          />
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
               <span className="glass-chip inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-rose-200 border-rose-400/25">
@@ -218,31 +290,32 @@ function Sports() {
               </span>
               <span className="glass-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium text-neutral-300">
                 <Tv className="w-3 h-3 text-neutral-300" />
-                {channels.length} Public Channels
+                {channelsLoading ? "Loading channels" : `${channels.length} Channels`}
               </span>
               <span className="glass-chip inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium text-neutral-300">
                 <Trophy className="w-3 h-3 text-amber-300" />
-                {liveMatchCount > 0
-                  ? `${liveMatchCount} Live Now`
-                  : `${events.length} Today's Events`}
+                {eventsLoading
+                  ? "Updating fixtures"
+                  : liveMatchCount > 0
+                    ? `${liveMatchCount} Live Now`
+                    : `${events.length} Today's Events`}
               </span>
             </div>
 
             <h1 className="font-display text-gradient text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight">
-              Sports Live & Match Hub
+              Sports Live
             </h1>
 
-            <p className="text-xs sm:text-sm md:text-base text-neutral-300 leading-relaxed">
-              Stream free-to-air public sports channels with HLS live playback,
-              track live fixtures &amp; scores, or launch any .m3u8 stream in
-              the draggable mini-player.
+            <p className="max-w-xl text-sm sm:text-base text-neutral-300 leading-relaxed">
+              Live channels, today&apos;s fixtures, and real-time scores in one
+              place.
             </p>
           </div>
 
           {/* Custom HLS Stream Launcher */}
           <form
             onSubmit={handleCustomStreamSubmit}
-            className="glass-chip rounded-[22px] p-4 w-full lg:w-[360px] shrink-0 space-y-2.5"
+            className="glass-chip rounded-[22px] p-3.5 sm:p-4 w-full lg:w-[360px] shrink-0 space-y-2.5"
           >
             <div className="flex items-center justify-between text-xs font-medium text-neutral-300">
               <span className="inline-flex items-center gap-1.5">
@@ -271,28 +344,27 @@ function Sports() {
         </motion.div>
 
         {/* Controls Bar: Tab Switcher + Search */}
-        <div className="glass-chip rounded-[22px] p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <LiquidSegmentedControl<SportsTab>
-              layoutId="sports-main-tab-lens"
-              value={activeTab}
-              onChange={setActiveTab}
-              options={[
-                {
-                  value: "channels",
-                  label: "Live Channels",
-                  count: channels.length,
-                  icon: <Radio className="w-3.5 h-3.5" />,
-                },
-                {
-                  value: "matches",
-                  label: "Today's Matches",
-                  count: events.length,
-                  icon: <CalendarDays className="w-3.5 h-3.5" />,
-                },
-              ]}
-            />
-          </div>
+        <div className="glass-chip rounded-[22px] p-3 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+          <LiquidSegmentedControl<SportsTab>
+            layoutId="sports-main-tab-lens"
+            value={activeTab}
+            onChange={setActiveTab}
+            className="w-full justify-between md:w-auto"
+            options={[
+              {
+                value: "channels",
+                label: "Channels",
+                count: channels.length,
+                icon: <Radio className="w-3.5 h-3.5" />,
+              },
+              {
+                value: "matches",
+                label: "Matches",
+                count: events.length,
+                icon: <CalendarDays className="w-3.5 h-3.5" />,
+              },
+            ]}
+          />
 
           <div className="flex items-center gap-2 w-full md:w-auto">
             <div className="relative flex-1 md:w-64">
@@ -333,6 +405,56 @@ function Sports() {
               transition={{ duration: 0.2, ease: [0.32, 0.72, 0, 1] }}
               className="space-y-4"
             >
+              {!channelsLoading && liveEvents.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="relative flex h-2.5 w-2.5">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-60" />
+                        <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
+                      </span>
+                      <h2 className="font-display text-lg font-bold text-white">
+                        Live right now
+                      </h2>
+                      <span className="text-xs text-neutral-500">
+                        {liveMatchCount} {liveMatchCount === 1 ? "event" : "events"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("matches")}
+                      className="text-xs font-medium text-neutral-300 hover:text-white transition-colors"
+                    >
+                      All matches <span aria-hidden="true">→</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {liveEvents.map((event) => {
+                      return (
+                        <article
+                          key={event.idEvent}
+                          className="glass-chip rounded-[20px] p-4 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="min-w-0 truncate text-[11px] font-medium text-neutral-400">
+                              {event.strSport} <span className="text-neutral-600">/</span>{" "}
+                              {event.strLeague}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-rose-400/25 bg-rose-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-rose-200">
+                              <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-pulse" />
+                              Live
+                            </span>
+                          </div>
+
+                          <EventMatchup event={event} />
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
               {channelsLoading ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {Array.from({ length: 6 }).map((_, idx) => (
@@ -447,24 +569,17 @@ function Sports() {
               className="space-y-4"
             >
               {/* Sport Filter Pills */}
-              <div className="flex flex-wrap items-center gap-2">
-                {MATCH_FILTERS.map((sport) => {
-                  const active = selectedSport === sport;
-                  return (
-                    <button
-                      key={sport}
-                      type="button"
-                      onClick={() => setSelectedSport(sport)}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-medium border transition-colors ${
-                        active
-                          ? "bg-white text-neutral-950 border-white font-semibold"
-                          : "bg-white/[0.04] text-neutral-300 border-white/10 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      {sport}
-                    </button>
-                  );
-                })}
+              <div className="max-w-full overflow-x-auto scrollbar-hide">
+                <LiquidSegmentedControl<string>
+                  layoutId="sports-filter-lens"
+                  value={selectedSport}
+                  onChange={setSelectedSport}
+                  className="min-w-max flex-nowrap"
+                  options={MATCH_FILTERS.map((sport) => ({
+                    value: sport,
+                    label: sport,
+                  }))}
+                />
               </div>
 
               {eventsLoading ? (
@@ -494,11 +609,6 @@ function Sports() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
                   {filteredEvents.map((ev) => {
                     const live = isLiveMatchStatus(ev.strStatus);
-                    const hasScore =
-                      ev.intHomeScore !== null &&
-                      ev.intHomeScore !== undefined &&
-                      ev.intAwayScore !== null &&
-                      ev.intAwayScore !== undefined;
 
                     return (
                       <div
@@ -529,16 +639,7 @@ function Sports() {
                             )}
                           </div>
 
-                          <div className="flex items-center justify-between gap-3">
-                            <h3 className="text-sm sm:text-base font-semibold text-white leading-snug">
-                              {ev.strEvent}
-                            </h3>
-                            {hasScore && (
-                              <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-xs sm:text-sm font-bold text-white shrink-0">
-                                {ev.intHomeScore} - {ev.intAwayScore}
-                              </span>
-                            )}
-                          </div>
+                          <EventMatchup event={ev} />
 
                           {ev.strVenue && (
                             <p className="text-xs text-neutral-400 truncate">

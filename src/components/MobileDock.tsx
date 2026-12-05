@@ -19,7 +19,7 @@ const DOCK_TABS: DockTab[] = [
 
 const QUICK_ACTIONS = [
   { label: "Sports Live", icon: Radio, href: "/sports" },
-  { label: "Coming Soon", icon: CalendarDays, href: "/upcoming" },
+  { label: "Coming Up", icon: CalendarDays, href: "/upcoming" },
   { label: "Donate", icon: Heart, href: "/donate" },
 ];
 

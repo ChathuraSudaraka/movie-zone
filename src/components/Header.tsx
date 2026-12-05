@@ -64,7 +64,7 @@ function Header() {
     { name: "TV Shows", href: "/tv" },
     { name: "Movies", href: "/movies" },
     // { name: 'New & Popular', href: '/new' },
-    { name: "Coming Soon", href: "/upcoming" },
+    { name: "Coming Up", href: "/upcoming" },
     { name: "My List", href: "/my-list" },
     { name: "Sports", href: "/sports" },
     // { name: "Blog", href: "/blog" },

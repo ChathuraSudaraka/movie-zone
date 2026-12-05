@@ -1,4 +1,8 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Play,
@@ -69,10 +73,8 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
 
   useEffect(() => {
     const handleOutside = (event: MouseEvent) => {
-      if (
-        sourceRef.current &&
-        !sourceRef.current.contains(event.target as Node)
-      ) {
+      const target = event.target as Node;
+      if (sourceRef.current && !sourceRef.current.contains(target)) {
         setShowSourceDropdown(false);
       }
     };
@@ -133,7 +135,7 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
       className={`glass-chip group relative flex flex-col p-4 sm:p-5 rounded-[22px] hover:border-white/25 transition-colors duration-200 ${
         isActive ? "ring-1 ring-white/50" : ""
       } ${
-        showSourceDropdown ? "z-30" : ""
+        showSourceDropdown ? "z-[50]" : ""
       }`}
     >
       {/* Episode Header */}
@@ -258,10 +260,10 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
               {showSourceDropdown && (
                 <motion.div
                   initial={reduceMotion ? false : { opacity: 0, y: -6, scale: 0.96 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
                   exit={reduceMotion ? undefined : { opacity: 0, y: -6, scale: 0.96 }}
                   transition={{ duration: 0.16, ease: [0.32, 0.72, 0, 1] }}
-                  className="liquid-glass liquid-glass-strong absolute right-0 top-full mt-2 w-52 p-1.5 rounded-[20px] z-40 origin-top-right"
+                  className="liquid-glass liquid-glass-strong absolute top-full left-0 z-[60] mt-2 w-[min(13rem,calc(100vw-1.5rem))] p-1.5 rounded-[20px] origin-top-left sm:left-auto sm:right-0 sm:w-52 sm:origin-top-right"
                 >
                   <div className="text-[10px] text-white/45 px-2.5 py-1.5 font-semibold uppercase tracking-wider">
                     Select Server
@@ -422,9 +424,14 @@ const EpisodeItem: React.FC<EpisodeItemProps> = ({
                               <>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    window.open(torrent.magnetLink)
-                                  }
+                                  onClick={() => {
+                                    const link = document.createElement("a");
+                                    link.href = torrent.magnetLink;
+                                    link.rel = "noopener noreferrer";
+                                    document.body.appendChild(link);
+                                    link.click();
+                                    document.body.removeChild(link);
+                                  }}
                                   className="btn-primary flex-1 sm:flex-initial px-4 py-2 text-xs sm:text-sm"
                                 >
                                   <Magnet className="w-3.5 h-3.5" />

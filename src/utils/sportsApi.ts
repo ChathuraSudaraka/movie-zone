@@ -28,7 +28,7 @@ export interface SportsEvent {
 }
 
 const CHANNELS_CACHE_KEY = "mz:sports:channels:v1";
-const EVENTS_CACHE_KEY = "mz:sports:events:v1";
+const EVENTS_CACHE_KEY = "mz:sports:events:v2";
 const CHANNELS_TTL_MS = 15 * 60 * 1000;
 const EVENTS_TTL_MS = 5 * 60 * 1000;
 
@@ -271,6 +271,8 @@ export async function fetchTodaysSportsEvents(
           strLeague: leagueName,
           strHomeTeam: home?.team?.shortDisplayName || home?.team?.displayName,
           strAwayTeam: away?.team?.shortDisplayName || away?.team?.displayName,
+          strHomeTeamBadge: home?.team?.logo || null,
+          strAwayTeamBadge: away?.team?.logo || null,
           intHomeScore:
             state === "in" || state === "post" ? home?.score ?? null : null,
           intAwayScore:

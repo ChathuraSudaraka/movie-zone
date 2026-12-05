@@ -77,7 +77,10 @@ const InfoActions: React.FC<InfoActionsProps> = ({
   return (
     <div className="flex flex-wrap items-center gap-2.5 md:gap-3 mb-6">
       {/* Unified Watch Split Pill */}
-      <div className="relative" ref={dropdownRef}>
+      <div
+        className={`relative ${showSourceDropdown ? "z-[50]" : ""}`}
+        ref={dropdownRef}
+      >
         <div className="btn-primary shine inline-flex h-11 items-center p-0 gap-0">
           <span className="shine-bar" />
           <button
@@ -116,7 +119,7 @@ const InfoActions: React.FC<InfoActionsProps> = ({
               exit={{ opacity: 0, scale: 0.94, y: -4 }}
               transition={{ type: "spring", stiffness: 460, damping: 32 }}
               style={{ transformOrigin: "top left" }}
-              className="liquid-glass liquid-glass-strong absolute top-full left-0 mt-2.5 w-64 rounded-[24px] z-50 overflow-hidden will-change-transform"
+              className="liquid-glass liquid-glass-strong absolute top-full left-0 z-[50] mt-2.5 w-[min(16rem,calc(100vw-1.5rem))] rounded-[24px] overflow-hidden will-change-transform sm:w-64"
             >
               <div className="p-2">
                 <div className="text-[11px] text-white/45 px-3 py-2 font-semibold uppercase tracking-wider">

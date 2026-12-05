@@ -282,7 +282,12 @@ export const MovieProcess = React.memo(
             ? buildMagnetUrl(hash, ytsMovie?.title_long || content?.title || "")
             : "");
         if (!magnet) return;
-        window.open(magnet, "_blank");
+        const link = document.createElement("a");
+        link.href = magnet;
+        link.rel = "noopener noreferrer";
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
       },
       [ytsMovie?.title_long, content?.title]
     );

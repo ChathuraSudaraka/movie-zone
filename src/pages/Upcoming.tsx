@@ -130,7 +130,7 @@ function Upcoming() {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    document.title = "Coming Soon - MovieZone";
+    document.title = "Coming Up - MovieZone";
   }, []);
 
   useEffect(() => {
@@ -183,7 +183,7 @@ function Upcoming() {
     <div className="mx-auto mt-[68px] min-h-screen max-w-7xl space-y-10 px-4 py-6 md:px-8">
       <div>
         <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Coming Soon
+          Coming Up
         </h1>
         <p className="mt-1 text-xs text-neutral-400 sm:text-sm">
           Upcoming movies, and new episodes of the shows in My List.
